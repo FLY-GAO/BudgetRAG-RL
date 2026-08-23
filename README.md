@@ -1,0 +1,94 @@
+# BudgetRAG-RL
+
+> **Learning Cost-Aware Adaptive Retrieval Policies for LLM Agents**
+
+BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模为序列决策过程，通过 LoRA SFT 与 GRPO 训练 LLM Agent 在答案质量、证据质量和搜索成本之间进行权衡。
+
+## 项目状态
+
+🚧 **开发中：当前处于 M0 环境与仓库初始化阶段。**
+
+目前已完成问题定义、技术路线、算力可行性评估和相关工作整理；数据、Retriever、Agent、SFT、GRPO 和正式实验均尚未完成。仓库当前没有可发布的实验结果或 Checkpoint。
+
+## 要解决的问题
+
+固定 RAG 对不同难度的问题采用近似相同的检索流程，而 Prompt 驱动的 Agentic RAG 又可能产生：
+
+- **Over-search：** 证据已经充分仍继续检索，浪费调用、Token 和时间；
+- **Under-search：** 证据不足便提前回答，造成错误或缺乏事实依据。
+
+本项目希望研究：
+
+> 在检索具有成本的情况下，Agent 能否学会判断下一次搜索是否值得，并在相近答案质量下使用更少的搜索资源？
+
+## 计划中的核心方法
+
+- 使用 HotpotQA 构建带 Supporting Facts 的可验证多跳问答环境；
+- 使用固定本地语料和 BM25 提供可复现检索；
+- 将 Agent 动作简化为严格 JSON 格式的 `Search` 和 `Answer`；
+- 使用 Qwen2.5-3B-Instruct 作为主模型；
+- 先用 LoRA SFT 学习工具格式和基础搜索行为；
+- 再用 GRPO 逐步加入 Answer、Evidence、Search Cost 和 Invalid Action Reward；
+- 通过 Baseline、Accuracy-Cost Curve、Budget Sweep、Ablation 和 Failure Analysis 评价策略。
+
+## 系统流程
+
+```text
+Question
+   ↓
+Agent Policy ── Answer(answer, evidence) ──→ Final Response
+   │
+   └── Search(query)
+          ↓
+       BM25 Retriever
+          ↓
+       Evidence
+          └──────────────→ New Agent State
+
+Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Update
+```
+
+## 计划技术栈
+
+- Python、PyTorch；
+- Hugging Face Transformers、Datasets、PEFT、TRL；
+- Qwen2.5-3B-Instruct；
+- LoRA/QLoRA、GRPO；
+- HotpotQA、Pyserini/BM25；
+- pytest；
+- Git、Linux、CUDA；
+- W&B、MLflow 或本地结构化日志，待环境阶段确认。
+
+目标训练资源上限为两张 24GB RTX 4090。正式配置将在服务器 Smoke Test 后锁定。
+
+## 路线图
+
+| 里程碑 | 内容 | 状态 |
+| --- | --- | --- |
+| M0 | 服务器、Git、Python/GPU 环境与仓库骨架 | 准备开始 |
+| M1 | HotpotQA、答案/证据指标与测试 | 未开始 |
+| M2 | BM25 检索环境 | 未开始 |
+| M3 | Agent Loop 与 Trajectory | 未开始 |
+| M4 | Direct / Fixed RAG / ReAct Baseline | 未开始 |
+| M5 | SFT 数据与 LoRA SFT | 未开始 |
+| M6 | Answer-only GRPO | 未开始 |
+| M7 | Evidence + Cost-aware GRPO | 未开始 |
+| M8 | Budget Sweep 与显式预算 | 未开始 |
+| M9 | 正式实验、消融与失败分析 | 未开始 |
+| M10 | Demo、复现文档与简历材料 | 未开始 |
+
+## 文档导航
+
+- [AGENTS.md](AGENTS.md)：面向 Codex 新会话的项目级协作规则；
+- [PROJECT.md](PROJECT.md)：完整项目定义、技术设计、范围、评价与相关工作；
+- [PROGRESS.md](PROGRESS.md)：当前实际进度、环境、阻塞项和下一步。
+
+早期设计文档中的稳定内容已经合并到 `PROJECT.md` 和 `PROGRESS.md`。
+
+## 实验结果
+
+实验尚未开始。本节将在结果能够由代码、配置、日志和逐样本输出复现后补充。仓库不会提前填写预测数据，也不会把计划中的模型、Checkpoint 或改进幅度描述成已经完成。
+
+## 项目定位
+
+Search-R1、Search Wisely、R1-Searcher、OTC-PO、IKEA、StepSearch 等工作已经研究了 RL 搜索 Agent、自适应检索、工具调用成本和逐步奖励。本项目定位为有限算力下的研究型工程复现与扩展，重点建立清晰、可验证、可复现的 Accuracy-Cost 实验链路，不声称首次提出成本感知搜索。

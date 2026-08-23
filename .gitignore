@@ -11,9 +11,13 @@ venv/
 *.key
 
 # Data and generated outputs
-data/
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
 datasets/
-outputs/
+outputs/*
+!outputs/.gitkeep
 checkpoints/
 runs/
 wandb/
@@ -23,4 +27,3 @@ wandb/
 .vscode/
 .DS_Store
 Thumbs.db
-

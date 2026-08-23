@@ -1,0 +1,408 @@
+# BudgetRAG-RL 项目说明
+
+> **英文名称：** BudgetRAG-RL: Learning Cost-Aware Adaptive Retrieval Policies for LLM Agents
+> **中文名称：** 基于强化学习的成本感知自适应检索 Agent
+> **项目类型：** Agentic RAG / LLM Post-training / Reinforcement Learning 研究型工程项目
+> **当前状态：** 开发中
+
+## 1. 一句话定义
+
+BudgetRAG-RL 将多步检索建模为序列决策过程，训练 LLM Agent 在保证答案与证据质量的同时，学会何时搜索、搜索什么、是否继续搜索以及何时停止，从而减少不必要的检索成本。
+
+## 2. 背景与问题定义
+
+传统 RAG 通常对所有问题执行相同的检索流程，例如固定使用原问题检索一次并返回固定 Top-K 文档。这种策略不能适应问题难度：简单问题可能不需要检索，多跳问题则可能需要多次生成不同 Query。
+
+Agentic RAG 将检索作为工具交给 LLM，使模型能够动态选择 Search 或 Answer，但仅靠 Prompt 的 Agent 常出现两类次优行为：
+
+- **Over-search：** 已有充分证据仍重复检索，增加调用次数、Token、延迟和计算成本；
+- **Under-search：** 证据不足便提前回答，造成事实错误、缺少依据或推理链断裂。
+
+本项目研究的不是“搜索越少越好”，而是在答案质量、证据质量与搜索成本之间学习合理权衡。
+
+## 3. Budget 与 Cost
+
+Budget 表示 Agent 可使用的检索资源上限；Cost 表示实际消耗。第一版重点记录：
+
+- Search Calls：调用 Retriever 的次数；
+- Retrieved Tokens：检索结果占用的上下文 Token；
+- Generated Tokens：Agent 生成的 Token；
+- Latency：检索和生成耗时，作为辅助指标。
+
+核心目标可以概括为：在给定预算下提高任务成功率，或在相近答案质量下减少平均检索成本。
+
+## 4. 项目定位与边界
+
+BudgetRAG-RL 不是普通的“LLM + 搜索 API”演示，也不以训练最强 Retriever 为主。核心研究对象是 Agent 的搜索策略、轨迹、奖励与可复现实验。
+
+本项目定位为**研究型工程复现与扩展**：借鉴现有 Search + RL 工作，在有限算力下实现统一环境、成本感知奖励、预算评估、消融和失败分析。Search-R1、Search Wisely、R1-Searcher、OTC-PO、IKEA、StepSearch 等工作已经覆盖自主搜索、搜索时机、工具成本、知识边界和逐步奖励等相关方向，因此本项目**不声称首次提出成本感知搜索或 RL 搜索 Agent**。
+
+## 5. 核心研究问题与假设
+
+### RQ1：成本奖励能否减少无效搜索？
+
+加入每次搜索的成本惩罚后，Agent 能否在 Answer F1 基本不下降的情况下减少平均 Search Calls？
+
+### RQ2：证据奖励能否缓解 Under-search？
+
+单独处罚搜索可能导致模型完全不搜。Supporting Fact Reward 能否促使 Agent 在必要时继续寻找关键证据？
+
+### RQ3：显式预算能否改变搜索策略？
+
+把 Remaining Budget 加入 State 后，同一模型能否在不同预算下调整 Query 和停止行为？
+
+对应的可验证假设是：
+
+- **H1：** Cost-aware GRPO 相比 ReAct 和 SFT Agent，在相近答案质量下使用更少的 Search Calls；
+- **H2：** `Answer + Evidence - Search Cost` 比 `Answer - Search Cost` 更不容易发生 Under-search；
+- **H3：** 多预算训练的 Budget-conditioned Policy 比仅设置硬上限的策略拥有更好的 Accuracy-Cost Trade-off。
+
+这些是假设而不是结论，必须由真实实验支持或否定。
+
+## 6. 与普通 RAG 和 Agentic RAG 的区别
+
+| 系统 | 检索方式 | Query | 停止策略 | 是否训练搜索行为 | 主要评价 |
+| --- | --- | --- | --- | --- | --- |
+| 普通 RAG | 固定一次或固定 Top-K | 通常直接使用原问题 | 固定流程 | 否 | 答案质量 |
+| Prompt Agentic RAG | 动态多步 | LLM 生成或改写 | Prompt 驱动 | 否 | 答案与轨迹 |
+| BudgetRAG-RL | 动态多步且受预算约束 | Policy 生成或改写 | Policy 学习 | LoRA SFT + GRPO | 答案、证据、成本与行为 |
+
+## 7. 序列决策建模
+
+### State
+
+```text
+Question
++ Search History
++ Retrieved Evidence
++ Current Step
++ Remaining Search Budget（预算版本）
+```
+
+### Action
+
+第一版只设置两类动作，降低解析和训练难度：
+
+```json
+{"action": "search", "query": "Christopher Nolan birth date"}
+```
+
+```json
+{
+  "action": "answer",
+  "answer": "James Cameron",
+  "evidence": ["doc_123:sent_4", "doc_456:sent_2"]
+}
+```
+
+再次输出 `search` 表示继续搜索；生成新 Query 表示 Query Rewrite；输出 `answer` 同时表示停止。因此第一版不单独增加 Continue、Rewrite、Verify 或 Stop 动作。
+
+### Environment
+
+环境负责：
+
+- 在固定本地语料上执行 BM25 检索；
+- 返回带稳定 `doc_id` 和 `sent_id` 的 Top-K Evidence；
+- 更新搜索历史、证据和剩余预算；
+- 处理空 Query、非法 JSON、未知动作和超预算；
+- 对证据去重并限制 Observation 长度；
+- 保存完整轨迹与运行统计。
+
+### Trajectory
+
+Trajectory 是从问题到答案的完整交互记录：
+
+```text
+Question → Search → Observation → Search → Observation → Answer
+```
+
+每条轨迹至少保存问题、预算、动作、Query、Evidence ID、最终答案、引用证据、Reward 分项、搜索次数、Token、耗时、终止原因和格式错误。轨迹必须能够序列化、回放并追溯到原始语料。
+
+## 8. 数据、检索器与主模型
+
+### HotpotQA
+
+第一阶段使用 HotpotQA Distractor：它包含多跳问题、标准答案、候选上下文和句子级 Supporting Facts，可以同时验证答案和证据。Distractor 环境用于开发、测试和小规模训练；固定 FullWiki/本地 Wikipedia 环境仅在基础流程稳定后用于正式实验。
+
+### BM25
+
+第一版只使用 BM25，因为它简单、确定、易于复现，可以把研究重点放在 Agent Policy 而不是 Retriever 调参上。初始 Observation 使用 `title + doc_id/sent_id + truncated text`，Top-K 从 3～5、最大搜索次数从 3～4 起步，最终值由 Retriever Recall、上下文长度和显存实测决定。Dense、Hybrid 和 Reranker 均为后续扩展。
+
+### Qwen2.5-3B-Instruct
+
+主模型确定为 `Qwen/Qwen2.5-3B-Instruct`。它适合两张 24GB RTX 4090 的资源上限：SFT 使用 BF16 LoRA，显存紧张时使用 4-bit QLoRA；GRPO 目标配置是一张卡训练 Policy，另一张卡运行 rollout/vLLM。两张 4090 不能当作一张透明的 48GB 显卡，因此正式主线保持 3B，1.5B 可用于 Smoke Test，7B 只在主线完成且资源实测允许时尝试，14B 及以上不在当前范围。第一轮上下文从 2K 起步，稳定后再尝试 4K，不以模型的最大上下文作为训练目标。
+
+## 9. 实现与训练演进路线
+
+```text
+Direct LLM
+    ↓
+Fixed RAG
+    ↓
+Fixed 2-Step RAG
+    ↓
+Prompt/ReAct Search Agent
+    ↓
+LoRA SFT Search Agent
+    ↓
+Answer-only GRPO
+    ↓
+Answer + Evidence GRPO
+    ↓
+Answer + Evidence - Search Cost GRPO
+    ↓
+Budget-conditioned Policy（核心实验稳定后的扩展）
+```
+
+SFT 先教授合法动作格式、Query 生成、Observation 使用、停止和证据引用。只有 SFT 的动作合法率和完整 Agent Loop 达到验收要求后，才进入 GRPO。GRPO 先使用 Answer-only Reward 验证 rollout、评分和参数更新闭环，再一次增加一个 Reward 分项。
+
+### SFT 数据策略
+
+SFT 数据按以下优先级产生：
+
+1. 根据 Gold Supporting Facts 构造启发式轨迹；
+2. 使用 Prompt/ReAct Agent 生成候选轨迹；
+3. 必要时使用更强 Teacher Model 补充；
+4. 只保留答案、证据与动作格式均通过验证的样本。
+
+过滤条件包括：Action 合法、Query 非空、搜索次数不超预算、答案达到最低 EM/F1 要求、Evidence ID 真实存在、无明显重复搜索、无测试集答案泄漏。
+
+规模按阶段扩展，而不是一次生成全部数据：
+
+```text
+Smoke Test：200～500 条
+第一轮：3,000～5,000 条
+正式候选：10,000～20,000 条高质量轨迹
+```
+
+这些规模是上限式计划，是否扩大必须由数据质量、训练耗时和前一阶段结果决定。SFT 验收目标是 Validation Action 合法率约 98% 或以上、空 Query/未知动作显著减少、完整 Agent Loop 可运行、证据引用比 Prompt Agent 更稳定。
+
+## 10. Reward 设计
+
+第一版复合奖励：
+
+\[
+R = w_aR_{answer} + w_eR_{evidence}
+    - \lambda_sN_{search} - \lambda_iN_{invalid}
+\]
+
+- **Answer Reward：** 使用答案 EM/F1，衡量最终回答是否正确；
+- **Evidence Reward：** 使用模型引用或实际检索 Evidence 与 Gold Supporting Facts 的 Precision/Recall/F1，优先使用 F1，避免仅靠扩大检索量刷 Recall；
+- **Search Cost：** 每次搜索扣除固定成本，`lambda_search` 通过验证集 Sweep 选择；
+- **Invalid Action Penalty：** 处罚无法解析的 JSON、空 Query、未知动作、伪造 Evidence ID 和预算违规。
+
+Retrieved Token Cost、Duplicate Query Penalty 和 Latency Cost 只在基础奖励稳定后加入。第一版不单独设置 Stop Reward，因为 Answer、Evidence 与 Search Cost 已共同约束停止行为。
+
+第一轮 Search Cost 验证网格可从下列值开始，并根据 Reward 尺度调整：
+
+```text
+lambda_search ∈ {0, 0.01, 0.03, 0.05, 0.08}
+```
+
+不能只训练一个权重便得出结论。每次运行至少记录 Total/Answer/Evidence Reward、Search Penalty、Answer/Evidence F1、Search Calls、Invalid Action Rate 和 Retrieved/Generated Tokens，同时人工检查完全不搜索、大量检索刷 Recall、伪造 Evidence ID、超长答案、同义重复 Query 和格式漏洞等 Reward Hacking。
+
+## 11. Baseline
+
+| 编号 | 方法 | 说明 |
+| --- | --- | --- |
+| B0 | Direct LLM | 不检索 |
+| B1 | Fixed RAG | 用原问题固定检索一次 |
+| B2 | Fixed 2-Step RAG | 固定检索两次 |
+| B3 | ReAct Agent | Prompt 驱动动态 Search/Answer |
+| B4 | SFT Agent | LoRA SFT，不使用 RL |
+| B5 | Answer-only GRPO | 只优化答案奖励 |
+| B6 | VeriSearch GRPO | Answer + Evidence Reward |
+| B7 | BudgetRAG-RL | Answer + Evidence - Search Cost |
+| B8 | Budget-conditioned RL | 显式输入剩余预算，扩展实验 |
+
+所有方法必须共享同一基础模型、语料、Retriever、Top-K、最大搜索次数、上下文限制、评估集、解码设置和随机种子。
+
+## 12. 评价与实验设计
+
+### 指标
+
+- 答案质量：Answer EM、Answer F1；
+- 证据质量：Supporting Fact Precision、Recall、F1；
+- 搜索成本：Average/P50/P90 Search Calls、Retrieved/Generated Tokens、可选 Latency；
+- Retriever 诊断：Retrieval Recall@K、Gold Supporting Fact Coverage、查询耗时和 Retrieval Upper Bound；
+- Agent 行为：Invalid Action、Empty Query、Duplicate Query、Budget Violation、Premature Stop、Over-search 比例。
+
+### 核心实验
+
+- **Accuracy-Cost Curve：** 比较相同成本下的答案质量，或相同质量下的检索成本；
+- **Budget Sweep：** 在 `B = 0/1/2/3/4` 下评估 Answer F1、Evidence F1 和平均搜索次数；
+- **Success@Budget：** 最多搜索 B 次时的任务成功率；
+- **Reward Ablation：** 至少比较无 Evidence Reward、无 Search Cost、Answer-only、无 SFT、无 Budget Input；
+- **统计分析：** 固定评估集，保存逐样本预测，关键配置尽量多随机种子，并对核心差异使用 Bootstrap 置信区间。
+
+### Failure Analysis
+
+正式分析目标是人工检查约 100 条失败轨迹，分类为 Over-search、Under-search、Premature Stop、Query Drift、Duplicate Search、Retrieval Miss、Evidence Ignored、Wrong Reasoning、Invalid Action 和 Reward Hacking，并比较 ReAct、SFT 与 RL 阶段的行为变化。若样本或时间不足，必须报告实际检查数量。
+
+## 13. 项目模块与建议仓库结构
+
+```text
+budgetrag-rl/
+├── AGENTS.md
+├── PROJECT.md
+├── PROGRESS.md
+├── README.md
+├── pyproject.toml
+├── configs/
+│   ├── retriever/
+│   ├── agents/
+│   ├── sft/
+│   ├── grpo/
+│   └── evaluation/
+├── data/
+│   ├── manifests/
+│   ├── raw/                  # Git 忽略
+│   └── processed/            # Git 忽略
+├── src/budgetrag/
+│   ├── datasets/
+│   ├── retrieval/
+│   ├── environment/
+│   ├── agents/
+│   ├── rewards/
+│   ├── training/
+│   ├── evaluation/
+│   └── trajectories/
+├── scripts/
+├── tests/
+├── outputs/                  # Git 忽略
+└── reports/
+    ├── figures/
+    ├── tables/
+    └── failure_cases/
+```
+
+代码仓库只保存代码、配置、Manifest、说明和小型结果。原始数据、索引、模型权重与 Checkpoint 放在服务器数据盘并由 Git 忽略。`data/manifests/` 应纳入版本控制，只忽略 `data/raw/` 和 `data/processed/` 中的实际数据；空目录可以使用 `.gitkeep` 保留。
+
+## 14. 范围
+
+### 核心必做
+
+- 版本固定、可评价的 HotpotQA 数据与 BM25 Retriever；
+- Search/Answer Agent Loop、严格 Parser、Trajectory 保存与回放；
+- Direct、Fixed、ReAct、SFT、GRPO Baseline；
+- Answer、Evidence、Search Cost、Invalid Action Reward 及单元测试；
+- Budget Sweep、Accuracy-Cost Curve、Reward Ablation；
+- Failure Analysis、可复现实验脚本、README 和最小 Demo。
+
+### 后续扩展
+
+- Remaining Budget 显式条件化；
+- Natural Questions 或其他第二数据集候选（2WikiMultiHopQA、MuSiQue、TriviaQA、PopQA）；
+- Dense/Hybrid Retriever 与 Reranker；
+- Retrieved Token、Duplicate Query 和 Latency Reward；
+- Trajectory Viewer；
+- Search Value Critic；
+- 其他 RL 算法或更大模型。
+
+扩展不得阻塞核心主线。Search Value Critic 需要反事实“下一次搜索是否有用”标签，不属于第一版必做内容。
+
+## 15. 里程碑
+
+| 里程碑 | 内容 |
+| --- | --- |
+| M0 | Linux/Git/Python/GPU 环境与仓库骨架 |
+| M1 | HotpotQA、答案/证据指标和单元测试 |
+| M2 | BM25 检索环境与 Recall@K |
+| M3 | Agent Loop、Action Parser 与 Trajectory |
+| M4 | Direct/Fixed/ReAct 无训练 Baseline |
+| M5 | SFT 数据与 LoRA SFT |
+| M6 | Answer-only GRPO 闭环 |
+| M7 | Evidence + Cost-aware GRPO |
+| M8 | Budget Sweep 与显式预算实验 |
+| M9 | 正式对比、消融、统计和失败分析 |
+| M10 | Demo、README、复现说明和简历材料 |
+
+### 执行原则与 Go/No-Go 门槛
+
+- 先环境、数据、指标和 Retriever，后模型训练；
+- 每个阶段先用 50～500 条样本做 Smoke Test，再决定是否扩大；
+- 一次只增加一个变量或 Reward 分项；
+- 每个阶段都必须产生可检查的代码、测试、日志、配置或结果文件；
+- 日常按“最小任务 → 测试 → Debug 数据运行 → 检查输出/轨迹 → 保存配置与结果 → 单一目的 Commit”推进；
+- Retriever 不可靠，不开发正式 Agent；
+- Agent Loop 不稳定，不生成大规模 SFT 数据；
+- SFT 格式和行为不稳定，不开始 GRPO；
+- Answer-only GRPO 不稳定，不增加复合 Reward；
+- 主实验未完成，不开发 Search Critic 等扩展。
+
+### 各里程碑任务与验收重点
+
+| 里程碑 | 主要任务与交付物 | 进入下一阶段前的最低验收 |
+| --- | --- | --- |
+| M0 | 验证 Linux/GPU/CUDA/Git；创建项目环境、依赖锁定、目录骨架和 `scripts/check_environment.py`；掌握 `tmux`、`nvidia-smi` 与日志重定向 | 服务器可拉取仓库；Python 识别目标 GPU；小型 Qwen 完成一次推理；环境检查脚本可重复运行 |
+| M1 | 加载 HotpotQA Distractor；固定 Debug/Train/Validation/Test；实现答案标准化、Answer EM/F1、Evidence P/R/F1；生成含来源、版本、大小和哈希的 Manifest | 人工构造指标测试通过；Evidence ID 可映射原文；数据划分不重叠 |
+| M2 | 先在 Distractor Context 建小索引；确定文章/段落/句子粒度；实现稳定 ID、Index Builder、`search(query, top_k)`、Recall@K 和耗时报告 | 同 Query 结果确定；Gold Coverage 可计算；Retriever Miss 与 Reasoning Failure 可分离 |
+| M3 | 实现 Action Schema/Parser、预算终止、错误处理、Evidence 去重和 Trajectory 序列化；先手工动作再接模型 | 手工完成 Search→Observation→Answer；非法动作不崩溃；至少 10 条轨迹可回放且证据可追溯 |
+| M4 | 统一入口运行 Direct、Fixed RAG、Fixed 2-Step、ReAct；保存 50～100 条轨迹和第一张 Baseline 表 | 所有方法输出统一指标；公平配置固定；能够观察并归类 Prompt Agent 典型失败 |
+| M5 | 生成、过滤和统计 SFT 数据；BF16 LoRA/必要时 QLoRA；记录 Train/Validation Loss 并保存最佳 Adapter | Action 合法率约 98% 或以上；完整 Agent Loop 稳定；相较 ReAct 的格式和引用明显更可靠 |
+| M6 | 先用 1.5B 或小规模 3B 将 Agent Environment 接入 GRPO；Group Size 4、200～500 Prompts 起步；只用 Answer EM/F1；保存 rollout 与 Reward | 无死循环和持续 NaN/OOM；Reward 与人工检查一致；参数确实更新；策略或 Reward 分布有可观察变化 |
+| M7 | 依次运行 Answer、Answer+Evidence、Answer+Evidence-Cost；扫描 `lambda_search`；记录 Reward 分解并检查 hacking | 每个 Reward 分项有单元测试；Cost 改变搜索分布；没有全不搜/无限搜塌缩；可与 SFT/Answer-only 公平比较 |
+| M8 | 在 `B=0/1/2/3/4` 评估；比较硬预算、仅推理输入 Budget、训练与推理均输入 Budget；保存代表轨迹 | 所有方法使用同一评估集且无预算违规；能解释低预算下 Query 与停止行为的变化 |
+| M9 | 完成主表、至少三组消融、逐样本预测、多随机种子（算力允许时）、Bootstrap 置信区间和约 100 条失败分析 | 不只报告最优 Run；关键结论可由结果文件和轨迹复核 |
+| M10 | 最小 CLI/静态 HTML Demo；补齐安装、数据、训练、评估、结果、局限性和复现说明；整理三条简历 Bullet | Demo 展示预算、Query、Evidence、剩余预算、答案、Reward 分解及方法对比；简历数字全部可追溯 |
+
+### 参考时间表
+
+原计划估计全职 10～12 周、业余 14～20 周。十二周参考顺序为：环境与数据、指标与 BM25、Agent、无训练 Baseline、SFT 数据、SFT、Answer-only GRPO、Evidence Reward、Search Cost Sweep、Budget 实验、消融/失败分析、Demo/README。它是顺序参考而非硬截止；阶段验收失败时应顺延，不能通过跳过测试或 Baseline 追赶时间。
+
+### 风险与降级顺序
+
+| 风险 | 优先处理顺序 |
+| --- | --- |
+| 显存不足 | 减小模型 → 缩短上下文 → 减少 Group Size → 减小 Micro Batch → LoRA/QLoRA + Gradient Checkpointing → 减少 Top-K/搜索上限 |
+| GRPO 不稳定 | 回到 Answer-only → 检查 Reward 归一化和组内方差 → 降低学习率 → 缩短生成 → 人工检查 Rollout |
+| Agent 全部不搜 | 降低 Search Cost → 提高 Evidence Reward → 检查 SFT 搜索行为 → 排查参数知识猜答案 |
+| Agent 过度搜索 | 提高 Search Cost → 强制最大预算 → 检查 Evidence Reward 是否只鼓励 Recall → 再考虑 Duplicate Penalty |
+| Retriever 成为瓶颈 | 先报告 Retrieval Upper Bound → 分离 Retrieval Miss/Reasoning Failure → 主实验后再加 Dense/Hybrid |
+| 范围失控 | 冻结 Search Critic、第二数据集、第二种 RL 算法、Dense Retrieval 和复杂前端 |
+
+## 16. 最终交付物与成功标准
+
+最终交付物包括：完整仓库、数据与索引 Manifest、SFT/GRPO 配置、真实 Adapter/Checkpoint、Baseline 主表、Accuracy-Cost Curve、Budget Sweep、Reward Ablation、失败轨迹、最小 Demo、README 和复现说明。
+
+项目完成必须同时满足：
+
+1. 数据、索引、依赖、配置、随机种子和代码版本可追溯；
+2. Retriever 可复现，Agent 轨迹可保存和回放；
+3. Direct、Fixed、ReAct、SFT、GRPO 至少五类方法有公平对比；
+4. SFT 和 GRPO 均产生经过评估的真实 Checkpoint；
+5. Answer、Evidence、Cost 与 Agent 行为可以分别衡量；
+6. 至少完成三组 Reward/训练消融和代表性失败分析；
+7. 能用真实结果证明或否定成本感知策略是否改善 Accuracy-Cost Trade-off；
+8. 简历中的每个数字都能追溯到配置、日志和结果文件。
+9. Retriever 可以通过一条命令构建和查询，训练与评估命令写入 README；
+10. 项目能够用证据回答“进一步搜索何时值得其成本”。
+
+## 17. 相关论文与开源项目
+
+### 直接相关工作
+
+| 工作 | 已覆盖的方向 | 与本项目的关系 |
+| --- | --- | --- |
+| [Search-R1](https://arxiv.org/abs/2503.09516) / [Code](https://github.com/PeterGriffinJin/Search-R1) | RL 训练推理与多轮搜索交错的 LLM，提供开源训练框架 | 证明 Search + RL 主线可行；本项目不复刻其大规模框架，重点做成本、证据、预算和可复现实验 |
+| [Search Wisely](https://arxiv.org/abs/2505.17281) | 明确定义 Over-search/Under-search，并用不确定性和 β-GRPO 改善搜索决策 | 与本项目问题高度重合，因此不能声称首次提出过搜/少搜或自适应搜索 |
+| [R1-Searcher](https://arxiv.org/abs/2503.05592) / [Code](https://github.com/RUCAIBox/R1-Searcher) | 两阶段结果监督 RL 激活外部搜索能力 | 是 Search Agent RL 的重要对照；本项目采用 SFT 冷启动和独立证据/成本评价 |
+| [OTC-PO](https://arxiv.org/abs/2504.14870) | 联合正确性与工具调用次数，优化工具使用效率 | 已直接覆盖“少调用工具且答对”的方向；本项目聚焦可验证检索、Supporting Facts 和 Budget Sweep |
+| [IKEA](https://arxiv.org/abs/2505.07596) | 根据内部知识边界决定是否调用外部搜索 | 已覆盖搜索时机和减少冗余检索；本项目使用更简单、可复现的成本与证据奖励作为主线 |
+| [StepSearch](https://arxiv.org/abs/2505.15107) / [Code](https://github.com/Zillwang/StepSearch) | 信息增益、冗余处罚和逐步过程监督 | 说明逐步 Reward 已被研究；本项目第一版坚持结果奖励，过程奖励只作为后续扩展 |
+
+### 基础工作与资源
+
+- [ReAct](https://arxiv.org/abs/2210.03629)：Reasoning + Acting 的 Prompt Agent 基线；
+- [Adaptive-RAG](https://arxiv.org/abs/2403.14403)：根据问题复杂度选择不同检索策略；
+- [HotpotQA](https://arxiv.org/abs/1809.09600)：带句子级 Supporting Facts 的多跳 QA 数据集；
+- [BM25](https://dl.acm.org/doi/10.1561/1500000019)：第一版可复现稀疏检索方法；
+- [LoRA](https://arxiv.org/abs/2106.09685)：参数高效监督微调；
+- [DeepSeekMath / GRPO](https://arxiv.org/abs/2402.03300)：GRPO 的代表性来源；
+- [TRL](https://github.com/huggingface/trl)、[PEFT](https://github.com/huggingface/peft) 和 [Pyserini](https://github.com/castorini/pyserini)：计划使用的主要开源工具。
+
+相关工作列表应随项目推进继续核对，但任何新增文献都不能自动转化为项目已实现功能或原创性声明。
+
+## 18. 简历表述约束
+
+项目完成前只能描述“计划、开发中或已完成的具体模块”。不得写入预测指标，不得把公开方法包装为原创。最终简历可描述问题、系统、训练方法和实验设计，但性能数字只能来自仓库内可追溯的真实实验结果。
