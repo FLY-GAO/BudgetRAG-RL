@@ -84,7 +84,7 @@
 
 - 当前工作区：`D:\Codex\BudgetRAG-RL`；
 - 当前交互环境：Windows PowerShell；
-- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0 环境与 Qwen Smoke Test 实现快照已通过提交 `7cee0e0` 发布到 `main`；
+- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0 环境与 Qwen Smoke Test 实现快照为 `7cee0e0`，M1.1 起步与占位结构清理快照为 `d78e71f`，均已发布到 `main`；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
 - 服务器 GPU：可见 4 张 NVIDIA GeForce RTX 4090（每张 24564 MiB），驱动 595.71.05；本项目仍严格按“最多使用两张 24GB 4090”的资源上限执行，不默认独占其他 GPU；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
@@ -126,6 +126,7 @@
 - 占位清理检查通过：仓库内 `.gitkeep` 数量为 0，计划删除的目录均在删除前确认只含占位文件；`src/budgetrag/datasets/` 不再被全局 `datasets/` 规则误忽略；
 - 服务器同步脚本的根目录锚定排除规则检查通过：根目录 `datasets/` 被排除，而未来源码目录 `src/budgetrag/datasets/` 可正常进入同步归档；重新同步后的服务器结构检查输出 `post_cleanup_structure_check=PASS`；
 - M0 实现提交 `7cee0e0` 已成功推送至 GitHub `main`；推送后本地 `main` 与 `origin/main` 核对一致，服务器项目文件也已通过受保护的增量同步更新；
+- M1.1 起步、目录精简和同步规则修复提交 `d78e71f` 已成功推送至 GitHub `main`；
 - M0.1 只读检查结果：4 张 4090、驱动、系统资源、Python、Git 和基础工具均可识别；
 - `budgetrag-rl` 环境复核通过：Python 3.11.15，解释器位于 `/home/GaoLF/.conda/envs/budgetrag-rl/bin/python`，pip 26.1.2；
 - PyTorch CUDA 12.8 官方 wheel 索引访问检查返回 HTTP 200，项目磁盘检查时约有 2.0 TiB 可用；
