@@ -1,0 +1,26 @@
+# Python caches and environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Data and generated outputs
+data/
+datasets/
+outputs/
+checkpoints/
+runs/
+wandb/
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Remote SSH Servers"
+  short_description: "Sync local code and run it on your remote GPU server."
+  default_prompt: "Use $remote-ssh-servers to sync my local project to 4090x4 and run it on GPU 0."
