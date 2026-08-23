@@ -78,7 +78,7 @@
 
 - 当前工作区：`D:\Codex\BudgetRAG-RL`；
 - 当前交互环境：Windows PowerShell；
-- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；GitHub `main` 仍停在最近一次已推送提交，本地和服务器正在测试尚未提交的 M0 文档、打包与环境脚本修改；
+- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0 环境与 Qwen Smoke Test 实现快照已通过提交 `7cee0e0` 发布到 `main`；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
 - 服务器 GPU：可见 4 张 NVIDIA GeForce RTX 4090（每张 24564 MiB），驱动 595.71.05；本项目仍严格按“最多使用两张 24GB 4090”的资源上限执行，不默认独占其他 GPU；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
@@ -118,7 +118,7 @@
 - 已验证四份早期设计文档删除后均不存在，仓库根目录其他文件仍存在；
 - 目录骨架存在性及 Git 忽略规则检查通过；尚未创建任何 Retriever、Agent 或训练功能代码；
 - `git diff --check` 通过；27 个规划目录存在性检查通过；数据与输出忽略规则检查通过；
-- 上一次发布快照的本地、GitHub 与服务器 Commit 核对通过；当前 M0 新改动尚未提交或推送，服务器工作树用于同步测试；
+- M0 实现提交 `7cee0e0` 已成功推送至 GitHub `main`；推送后本地 `main` 与 `origin/main` 核对一致，服务器项目文件也已通过受保护的增量同步更新；
 - M0.1 只读检查结果：4 张 4090、驱动、系统资源、Python、Git 和基础工具均可识别；
 - `budgetrag-rl` 环境复核通过：Python 3.11.15，解释器位于 `/home/GaoLF/.conda/envs/budgetrag-rl/bin/python`，pip 26.1.2；
 - PyTorch CUDA 12.8 官方 wheel 索引访问检查返回 HTTP 200，项目磁盘检查时约有 2.0 TiB 可用；
