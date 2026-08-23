@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：当前处于 M0 环境与仓库初始化阶段。**
+🚧 **开发中：M0 环境初始化已完成，准备进入 M1 HotpotQA 数据与评价指标阶段。**
 
-目前已完成问题定义、技术路线、算力可行性评估和相关工作整理；数据、Retriever、Agent、SFT、GRPO 和正式实验均尚未完成。仓库当前没有可发布的实验结果或 Checkpoint。
+目前已完成问题定义、技术路线、算力可行性评估、相关工作整理和服务器基础环境验证；数据、Retriever、Agent、SFT、GRPO 和正式实验均尚未完成。仓库当前没有可发布的实验结果或 Checkpoint。
 
 ## 要解决的问题
 
@@ -59,13 +59,17 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - Git、Linux、CUDA；
 - W&B、MLflow 或本地结构化日志，待环境阶段确认。
 
-目标训练资源上限为两张 24GB RTX 4090。正式配置将在服务器 Smoke Test 后锁定。
+目标训练资源上限为两张 24GB RTX 4090。模型推理环境已通过服务器 Smoke Test，正式训练配置将在后续 SFT/GRPO Smoke Test 后锁定。
+
+## 学习与实现方式
+
+本项目采用 learning-by-building：以完成真实、可复现的项目为目标，同时把理解过程视为同等重要的交付。高学习价值的核心逻辑由项目作者参与设计和编写，机械性配置与样板工作可以自动完成；所有实现都按“概念与设计讲解 → 一个最小代码单元 → 测试与调试 → 总结”推进，确保项目作者能够解释并维护 Data、Retriever、Agent、Reward、SFT 与 GRPO 的关键实现。
 
 ## 路线图
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | 服务器、Git、Python/GPU 环境与仓库骨架 | 准备开始 |
+| M0 | 服务器、Git、Python/GPU 环境与仓库骨架 | 已完成 |
 | M1 | HotpotQA、答案/证据指标与测试 | 未开始 |
 | M2 | BM25 检索环境 | 未开始 |
 | M3 | Agent Loop 与 Trajectory | 未开始 |
