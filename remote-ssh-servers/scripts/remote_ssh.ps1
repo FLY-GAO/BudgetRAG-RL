@@ -57,6 +57,7 @@ $sshBaseArgs = @(
     "-p", $port,
     "-i", $identityFile,
     "-o", "IdentitiesOnly=yes",
+    "-o", "ClearAllForwardings=yes",
     "-o", "ConnectTimeout=10"
 )
 
@@ -64,6 +65,7 @@ $scpBaseArgs = @(
     "-P", $port,
     "-i", $identityFile,
     "-o", "IdentitiesOnly=yes",
+    "-o", "ClearAllForwardings=yes",
     "-o", "ConnectTimeout=10"
 )
 
@@ -86,7 +88,13 @@ function Invoke-NativeCommand {
 
 function Invoke-SshCommand {
     param([Parameter(Mandatory = $true)][string]$RemoteCommand)
-    Invoke-NativeCommand -Program "ssh.exe" -Arguments ($sshBaseArgs + @("-o", "BatchMode=yes", $target, $RemoteCommand))
+    # Windows native argument parsing can strip quotes that the Linux shell
+    # needs. Transfer the complete command as Base64 and decode it remotely.
+    $remoteCommandBase64 = [Convert]::ToBase64String(
+        [System.Text.Encoding]::UTF8.GetBytes($RemoteCommand)
+    )
+    $encodedCommand = "printf %s $remoteCommandBase64 | base64 -d | bash"
+    Invoke-NativeCommand -Program "ssh.exe" -Arguments ($sshBaseArgs + @("-o", "BatchMode=yes", $target, $encodedCommand))
 }
 
 function Invoke-ProjectSync {
@@ -165,12 +173,18 @@ switch ($Action) {
         if ($publicKey -notmatch '^ssh-ed25519 [A-Za-z0-9+/=]+(?: .*)?$') {
             throw "The public key file is not a valid ssh-ed25519 public key: $publicKeyFile"
         }
-        $quotedPublicKey = ConvertTo-ShellSingleQuoted $publicKey
-        $installCommand = "umask 077; mkdir -p `"`$HOME/.ssh`"; touch `"`$HOME/.ssh/authorized_keys`"; chmod 700 `"`$HOME/.ssh`"; chmod 600 `"`$HOME/.ssh/authorized_keys`"; key=$quotedPublicKey; grep -qxF -- `"`$key`" `"`$HOME/.ssh/authorized_keys`" || printf '%s\n' `"`$key`" >> `"`$HOME/.ssh/authorized_keys`""
+        # Encode the key so Windows native-argument quoting cannot split its
+        # space-containing comment before the command reaches the remote shell.
+        $publicKeyBase64 = [Convert]::ToBase64String(
+            [System.Text.Encoding]::UTF8.GetBytes($publicKey + "`n")
+        )
+        $remoteKeyFile = "/tmp/codex-public-key-$([Guid]::NewGuid().ToString('N'))"
+        $installCommand = "umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys; printf %s $publicKeyBase64 | base64 -d > $remoteKeyFile; grep -qxF -f $remoteKeyFile ~/.ssh/authorized_keys || cat $remoteKeyFile >> ~/.ssh/authorized_keys; rm -f $remoteKeyFile"
         $installArgs = @(
             "-p", $port,
             "-o", "PubkeyAuthentication=no",
             "-o", "PreferredAuthentications=keyboard-interactive,password",
+            "-o", "ClearAllForwardings=yes",
             "-o", "ConnectTimeout=10",
             $target,
             $installCommand
