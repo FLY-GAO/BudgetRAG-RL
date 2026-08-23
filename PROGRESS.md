@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
-> **最后更新时间：** 2026-08-23（Asia/Shanghai）
-> **当前里程碑：** M0 已完成，准备 M1.1
+> **最后更新时间：** 2026-08-24（Asia/Shanghai）
+> **当前里程碑：** M1（M1.1 进行中，已流式读取第一条 Distractor 样本）
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理，仓库目录骨架已经建立。M0.1 服务器检查、M0.2 独立环境配置、M0.3 Python 项目骨架与环境检查脚本、M0.4a 最小 Hugging Face 推理依赖、M0.4b 固定版本模型下载和 M0.4c 单卡生成 Smoke Test 均已完成。固定 revision 的 Qwen2.5-3B-Instruct 已在单张 RTX 4090 上离线加载并正确完成一次确定性生成。仓库尚未进入 RAG 核心功能实现：没有数据 Loader、指标、Retriever、Agent、SFT 或 GRPO 代码，没有正式实验结果或 Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理，M0 环境与 Qwen 单卡生成 Smoke Test 已全部完成。仓库已移除未来阶段的空占位目录和全部 `.gitkeep`，后续目录随真实实现按需创建。M1.1 已开始：固定了 HotpotQA 数据仓库 revision，安装了 Hugging Face Datasets，并流式读取、人工检查了第一条 Distractor Validation 样本；尚未创建正式数据 Loader、固定划分或 Manifest。Retriever、Agent、SFT 和 GRPO 均未开始，也没有正式实验结果或 Checkpoint。
 
 ## 2. 已完成事项
 
@@ -19,7 +19,7 @@
 - 核对 Search-R1、Search Wisely、R1-Searcher、OTC-PO、IKEA、StepSearch 等相关工作，项目定位调整为复现与扩展；
 - 创建项目级说明、进度交接和公开 README 文档；
 - 完成新旧八份文档的交叉审计，补回执行门槛、SFT 数据策略、里程碑验收和风险降级等信息；随后按用户确认删除四份早期设计文档；
-- 按 `PROJECT.md` 建立 `configs/`、`data/`、`src/budgetrag/`、`scripts/`、`tests/`、`outputs/` 和 `reports/` 目录骨架，并用 `.gitkeep` 保留空目录；
+- 项目早期曾按 `PROJECT.md` 建立完整目录骨架；进入 M1 后按用户要求删除未来阶段的空占位目录和全部 `.gitkeep`，改为有真实文件时再创建目录；
 - 修正数据与输出忽略规则：Manifest 可追踪，`data/raw/`、`data/processed/` 和 `outputs/` 中的实际产物保持忽略；
 - 将当前文档、目录骨架、忽略规则和旧文档删除记录提交到 `main`，并同步到 GitHub 和目标服务器；
 - 完成 M0.1 服务器只读检查：操作系统、GPU、驱动、CPU、内存、磁盘、Python、Conda、Git、调度工具和网络状态均已记录；
@@ -41,6 +41,12 @@
 - 用户创建 `scripts/smoke_test_qwen.py` 的第一个子步骤，完成固定 revision 的离线 Tokenizer 加载、Qwen Chat Template 构造和输入 Token 统计。
 - 随后在同一脚本中加入固定 revision 的 BF16 单卡模型加载与实际模型信息检查；3.09B 参数的 `Qwen2ForCausalLM` 已在一张 RTX 4090 上成功加载。
 - `scripts/smoke_test_qwen.py` 已完成确定性生成闭环：输入搬移、`inference_mode()`、贪心 `generate()`、新增 Token 切片、解码、答案断言和进程内峰值显存统计均已验证；M0 验收完成。
+- 在 `pyproject.toml` 中加入直接依赖 `datasets==5.0.1`；服务器安装后 `datasets 5.0.1`、`pyarrow 25.0.1` 可正常导入，editable metadata 与 `pip check` 通过。
+- 固定 HotpotQA 数据仓库 revision `1908d6afbbead072334abe2965f91bd2709910ab`；确认 Distractor 包含 3 个 Parquet 文件，总计约 342.60 MiB。
+- 使用 `streaming=True` 成功读取一条 Distractor Validation 样本，核对了 7 个顶层字段、10 篇候选文档、2 篇支持文档及其金标准句子；尚未下载完整数据集或创建项目 Loader。
+- 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
+- 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
+- 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
 
 ## 3. 尚未完成事项
 
@@ -82,25 +88,25 @@
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
 - 服务器 GPU：可见 4 张 NVIDIA GeForce RTX 4090（每张 24564 MiB），驱动 595.71.05；本项目仍严格按“最多使用两张 24GB 4090”的资源上限执行，不默认独占其他 GPU；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
-- 服务器 Python/Conda：已创建 `/home/GaoLF/.conda/envs/budgetrag-rl`，其中 Python 3.11.15、pip 26.1.2、`torch 2.11.0+cu128`、`numpy 2.4.6`、`transformers 5.14.1`、`tokenizers 0.22.2`、`safetensors 0.8.0`、`accelerate 1.14.0` 和 `huggingface-hub 1.28.0`。非登录 Shell 仍可能解析到系统 Python，执行项目命令前必须显式激活环境或使用 `conda run -n budgetrag-rl`；
+- 服务器 Python/Conda：已创建 `/home/GaoLF/.conda/envs/budgetrag-rl`，其中 Python 3.11.15、pip 26.1.2、`torch 2.11.0+cu128`、`numpy 2.4.6`、`transformers 5.14.1`、`tokenizers 0.22.2`、`safetensors 0.8.0`、`accelerate 1.14.0`、`huggingface-hub 1.28.0`、`datasets 5.0.1` 和 `pyarrow 25.0.1`。非登录 Shell 仍可能解析到系统 Python，执行项目命令前必须显式激活环境或使用 `conda run -n budgetrag-rl`；
 - 服务器工具：Git 2.34.1、`tmux` 和 `screen` 可用；未发现 Slurm 命令；
 - 服务器网络：GitHub HTTPS 能返回状态，但完整请求在 10 秒检查窗口内超时；服务器直连 GitHub 的 SSH fetch 未正常返回，当前可通过本地 Git bundle 完成安全同步；
 - 本机可见 GPU：NVIDIA GeForce RTX 5060 Laptop GPU，8151 MiB，驱动 582.05；不作为正式训练资源；
 - 可用资源上限：最多两张 24GB RTX 4090；硬件已在服务器上验证，但共享规则、可用卡号和连续运行时长仍需确认；
 - 本地 Windows 工作站的 Conda 24.5.0 可用，但本地没有名为本项目的 Conda 环境；当前 PowerShell 中 `python`/`py` 命令不可直接使用，正式验证继续在服务器环境运行；
 - `remote-ssh-servers/` 中的远程 SSH 辅助脚本已验证可用于状态检查、环境检查和项目同步；
-- 数据目录忽略规则已调整：`data/manifests/` 可追踪，原始数据、处理数据和运行输出仍被忽略；
+- 数据目录忽略规则已调整：未来 `data/manifests/` 中的真实 Manifest 可追踪，原始数据、处理数据和运行输出仍被忽略；空目录不再用 `.gitkeep` 纳入 Git；
 - 模型缓存：`/home/GaoLF/.cache/huggingface/hub`；Qwen2.5-3B-Instruct 固定 revision `aa8e72537993ba99e69dfaafa59ed015b17504d1` 已完整缓存，快照约 5.8 GiB；
 
 ## 6. 当前阻塞项
 
-没有项目定义、环境、打包、最小推理依赖或模型文件层面的阻塞。服务器不能直连 `huggingface.co`，后续 Hugging Face 下载需要使用已验证镜像；模型大文件首次使用 Xet/CAS 后端时返回 401，设置 `HF_HUB_DISABLE_XET=1` 后已通过普通 HTTP 链路完成下载。服务器 GPU 共享规则、可使用卡号和连续运行时长仍需确认。服务器到 GitHub 的 SSH 连接也需后续配置或继续使用 bundle 同步，但不阻塞本地开发和当前服务器文件同步。
+没有 M1.1 层面的阻塞：服务器已通过镜像访问固定 revision，并能流式读取 Distractor Parquet。完整数据集尚未下载，后续应先评估速度再决定服务器直下或用户本地下载上传。服务器 GPU 共享规则、可使用卡号和连续运行时长仍需确认，但 M1 数据处理不需要 GPU。服务器到 GitHub 的 SSH 连接也需后续配置或继续使用 bundle 同步，不阻塞当前开发。
 
 ## 7. 下一项最小任务
 
-**M1.1：读取少量 HotpotQA Distractor 样本并理解字段结构。**
+**M1.1：根据第一条真实样本解释 Context、Supporting Facts 与 Distractor 的对应关系。**
 
-先学习 Dataset、Split、Example、Context、Supporting Facts 和 Distractor 的含义，再确认数据来源、固定版本和下载方式。只读取少量样本并人工检查字段，不立即生成完整数据集、划分或指标代码。
+先由用户用自己的话说明问题、答案、两条金标准证据和八篇干扰文档各自扮演什么角色；确认理解后，再共同设计一个最小 `inspect_hotpotqa.py`，将当前一次性检查变成可重复运行的项目工具。本步仍不下载完整数据集。
 
 ## 8. 接下来三到五项任务
 
@@ -112,12 +118,13 @@
 
 ## 9. 最近一次测试或实验结果
 
-- 尚未运行任何项目功能测试、模型推理或训练实验；
+- 尚未运行正式 RAG、SFT 或 GRPO 实验；环境、Qwen 模型生成和 HotpotQA 流式样本读取 Smoke Test 已完成；
 - 本轮执行了仓库结构、Git 差异、服务器环境和三端同步检查；
 - 八份文档覆盖检查已通过修订：项目定义、主线决策和当前状态一致，执行门槛与验收信息已补入 `PROJECT.md`；
 - 已验证四份早期设计文档删除后均不存在，仓库根目录其他文件仍存在；
-- 目录骨架存在性及 Git 忽略规则检查通过；尚未创建任何 Retriever、Agent 或训练功能代码；
-- `git diff --check` 通过；27 个规划目录存在性检查通过；数据与输出忽略规则检查通过；
+- 早期目录骨架和忽略规则曾通过存在性检查；当前已按需精简，尚未创建任何 Retriever、Agent 或训练功能代码；
+- 占位清理检查通过：仓库内 `.gitkeep` 数量为 0，计划删除的目录均在删除前确认只含占位文件；`src/budgetrag/datasets/` 不再被全局 `datasets/` 规则误忽略；
+- 服务器同步脚本的根目录锚定排除规则检查通过：根目录 `datasets/` 被排除，而未来源码目录 `src/budgetrag/datasets/` 可正常进入同步归档；重新同步后的服务器结构检查输出 `post_cleanup_structure_check=PASS`；
 - M0 实现提交 `7cee0e0` 已成功推送至 GitHub `main`；推送后本地 `main` 与 `origin/main` 核对一致，服务器项目文件也已通过受保护的增量同步更新；
 - M0.1 只读检查结果：4 张 4090、驱动、系统资源、Python、Git 和基础工具均可识别；
 - `budgetrag-rl` 环境复核通过：Python 3.11.15，解释器位于 `/home/GaoLF/.conda/envs/budgetrag-rl/bin/python`，pip 26.1.2；
@@ -143,6 +150,10 @@
 - 完整生成测试前检查了全部 GPU，并显式选择当时约有 24079 MiB 空闲、利用率 0% 的物理 GPU 0；该选择不是脚本自动完成，也不代表长期分配。
 - 完全离线的 Qwen 生成 Smoke Test 通过：33 个输入 Token 经贪心解码生成 2 个新 Token，去除特殊结束标记后得到 `response='5'`；进程内峰值显存为 5.76 GiB，并输出 `generation_smoke_test=PASS`。这是环境验收，不是 HotpotQA 或项目效果指标；
 - 隐藏全部 GPU 后，Qwen Smoke Test 抛出清晰的 `CUDA is required for this smoke test.` 并以状态码 1 退出，CUDA 缺失失败路径通过；
+- Hugging Face Datasets 安装 dry-run 与正式安装通过；安装将 `fsspec 2026.7.0` 调整为满足约束的 `2026.6.0`，最终 `pip check` 返回 `No broken requirements found`；
+- HotpotQA 元数据检查通过：仓库公开、非 gated，固定 revision 为 `1908d6afbbead072334abe2965f91bd2709910ab`，Distractor 的两个 Train Parquet 和一个 Validation Parquet 总计约 342.60 MiB；
+- 固定 revision 的 Validation 流式读取通过，返回 `IterableDataset`；首条样本包含 `id/question/answer/type/level/supporting_facts/context`，问题类型为 `comparison`、难度为 `hard`，10 篇 Context 中 2 篇支持文档的句子共同推出答案 `yes`；
+- 缓存核对显示用户级 Datasets 目录原有约 4.3 GiB 其他 JSON 缓存；本次 HotpotQA Hub 缓存仅约 36 KiB 元数据，未下载约 342.60 MiB 的完整 Distractor Parquet；
 - `AGENTS.md`、`PROJECT.md`、`PROGRESS.md` 和 `README.md` 的学习型协作原则已完成一致性检查；
 - 因为还没有数据、评价或 RAG 核心实现，当前不存在可报告的 Answer、Evidence、Retrieval 或训练指标；
 - 当前不存在任何 SFT/GRPO Checkpoint。

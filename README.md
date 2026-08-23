@@ -6,7 +6,7 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0 环境初始化已完成，准备进入 M1 HotpotQA 数据与评价指标阶段。**
+🚧 **开发中：M0 环境初始化已完成，当前正在进行 M1.1 HotpotQA Distractor 数据理解与样本检查。**
 
 目前已完成问题定义、技术路线、算力可行性评估、相关工作整理和服务器基础环境验证；数据、Retriever、Agent、SFT、GRPO 和正式实验均尚未完成。仓库当前没有可发布的实验结果或 Checkpoint。
 
@@ -70,7 +70,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 服务器、Git、Python/GPU 环境与仓库骨架 | 已完成 |
-| M1 | HotpotQA、答案/证据指标与测试 | 未开始 |
+| M1 | HotpotQA、答案/证据指标与测试 | 进行中（M1.1） |
 | M2 | BM25 检索环境 | 未开始 |
 | M3 | Agent Loop 与 Trajectory | 未开始 |
 | M4 | Direct / Fixed RAG / ReAct Baseline | 未开始 |

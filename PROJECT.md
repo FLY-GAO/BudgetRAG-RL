@@ -276,7 +276,7 @@ budgetrag-rl/
     └── failure_cases/
 ```
 
-代码仓库只保存代码、配置、Manifest、说明和小型结果。原始数据、索引、模型权重与 Checkpoint 放在服务器数据盘并由 Git 忽略。`data/manifests/` 应纳入版本控制，只忽略 `data/raw/` 和 `data/processed/` 中的实际数据；空目录可以使用 `.gitkeep` 保留。
+上面的目录树是随里程碑逐步形成的目标结构，不要求提前创建全部空目录。代码仓库只保存代码、配置、Manifest、说明和小型结果；目录在首次加入真实文件时创建，不使用 `.gitkeep` 维持尚未实现的占位结构。原始数据、索引、模型权重与 Checkpoint 放在服务器数据盘并由 Git 忽略；`data/manifests/` 中的实际 Manifest 应纳入版本控制，只忽略 `data/raw/` 和 `data/processed/` 中的实际数据。
 
 ## 14. 范围
 

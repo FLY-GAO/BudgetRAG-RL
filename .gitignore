@@ -15,12 +15,9 @@ venv/
 
 # Data and generated outputs
 data/raw/*
-!data/raw/.gitkeep
 data/processed/*
-!data/processed/.gitkeep
-datasets/
-outputs/*
-!outputs/.gitkeep
+/datasets/
+outputs/
 checkpoints/
 runs/
 wandb/
