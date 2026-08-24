@@ -1,4 +1,4 @@
-"""Check the runtime environment used by BudgetRAG-RL."""
+"""检查 BudgetRAG-RL 所需的 Python、PyTorch、CUDA 和 GPU 运行环境。"""
 
 import platform
 import sys

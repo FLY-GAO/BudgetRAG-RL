@@ -1,1 +1,1 @@
-"""BudgetRAG-RL package."""
+"""BudgetRAG-RL 项目的顶层 Python 包。"""

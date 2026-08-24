@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-24（Asia/Shanghai）
-> **当前里程碑：** M1（M1.1 进行中，已流式读取第一条 Distractor 样本）
+> **当前里程碑：** M1 已完成，准备 M2.1 BM25 语料与 Evidence ID 设计
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理，M0 环境与 Qwen 单卡生成 Smoke Test 已全部完成。仓库已移除未来阶段的空占位目录和全部 `.gitkeep`，后续目录随真实实现按需创建。M1.1 已开始：固定了 HotpotQA 数据仓库 revision，安装了 Hugging Face Datasets，并流式读取、人工检查了第一条 Distractor Validation 样本；尚未创建正式数据 Loader、固定划分或 Manifest。Retriever、Agent、SFT 和 GRPO 均未开始，也没有正式实验结果或 Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0 环境和 M1 数据/指标阶段均已完成：HotpotQA 固定版本原始数据、原始/Split Manifest、确定性四分法、Answer EM/F1 和 Supporting Fact EM/P/R/F1 均通过可重复测试。下一步进入 M2 BM25 Retriever；Agent、SFT 和 GRPO 均未开始，也没有正式实验结果或 Checkpoint。
 
 ## 2. 已完成事项
 
@@ -43,7 +43,18 @@
 - `scripts/smoke_test_qwen.py` 已完成确定性生成闭环：输入搬移、`inference_mode()`、贪心 `generate()`、新增 Token 切片、解码、答案断言和进程内峰值显存统计均已验证；M0 验收完成。
 - 在 `pyproject.toml` 中加入直接依赖 `datasets==5.0.1`；服务器安装后 `datasets 5.0.1`、`pyarrow 25.0.1` 可正常导入，editable metadata 与 `pip check` 通过。
 - 固定 HotpotQA 数据仓库 revision `1908d6afbbead072334abe2965f91bd2709910ab`；确认 Distractor 包含 3 个 Parquet 文件，总计约 342.60 MiB。
-- 使用 `streaming=True` 成功读取一条 Distractor Validation 样本，核对了 7 个顶层字段、10 篇候选文档、2 篇支持文档及其金标准句子；尚未下载完整数据集或创建项目 Loader。
+- 使用 `streaming=True` 成功读取一条 Distractor Validation 样本，核对了 7 个顶层字段、10 篇候选文档、2 篇支持文档及其金标准句子；尚未下载完整数据集。
+- 创建最小 `scripts/inspect_hotpotqa.py`：固定数据集 ID、Distractor 配置、Validation Split 和数据 revision，流式加载第一条样本并输出可复核摘要。
+- 完成第一条样本的数据结构学习与检查：将 Supporting Facts 配对为 `(title, sent_id)`，正确标记2篇 Support、8篇 Distractor，并定位两条金标准句子；M1.1 完成。
+- 将固定 revision 的3个 Distractor Parquet 下载至服务器 `data/raw/hotpotqa/1908d6afbbead072334abe2965f91bd2709910ab/`；逐文件大小和 Hub LFS SHA256 全部一致，PyArrow 元数据读取通过。
+- 创建 `data/manifests/hotpotqa_distractor_1908d6af.json`，记录不可变来源、存储根目录、Split、相对路径、文件大小、SHA256、行数和全局合计；Manifest 与服务器实际文件反向校验通过。
+- 完成固定划分的只读候选分析：官方 Train/Validation 内部 ID 均唯一且交集为0；候选方案将官方 Train 哈希划分为200条 Debug、85,247条 Train、5,000条内部 Validation，并将7,405条官方 Validation 保留为项目 Test，四组互不重叠。
+- 创建纯函数 `budgetrag.datasets.splits.create_split_ids`，将固定命名空间与样本 ID 的 SHA256 排序封装为与文件顺序无关的四分法逻辑；加入标准库单元测试覆盖确定性、数量、无交集、完整覆盖和非法输入。
+- 创建 `scripts/create_hotpotqa_splits.py`，从原始数据 Manifest 定位 Parquet、读取真实 ID、调用纯划分函数并生成 `data/manifests/hotpotqa_distractor_splits_v1.json`；显式保存 Debug/内部 Validation ID，Train/Test 由来源规则定义，并为四组记录 ID 摘要、类型和难度统计，M1.2 完成。
+- 按最新编码规范将现有项目级英文 Docstring 和关键英文注释改为中文，并补充近期数据检查/划分代码的用途、输入输出、设计原因和关键边界说明；仅更新说明文本，运行逻辑未改变。
+- 创建 `budgetrag.evaluation.answer_metrics`，实现与 HotpotQA 官方评测一致的答案标准化顺序（小写、删除 ASCII 标点、删除英文冠词、合并空白）和 Exact Match；加入中文 Docstring 与人工样例单元测试。
+- 在 `answer_metrics` 中实现官方 Token-level Answer F1：使用 `Counter` 多重集合交集计算匹配 Token，返回 F1/Precision/Recall，并对 `yes/no/noanswer` 类别答案和空答案保持官方特殊行为；M1.3 完成。
+- 创建 `budgetrag.evaluation.evidence_metrics`，以 `(title, sent_id)` 集合计算 Supporting Fact EM、Precision、Recall 和 F1，覆盖漏证据、多余证据、重复证据、空集合及严格标题/句号匹配；M1.4 和整个 M1 完成。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -76,9 +87,13 @@
 | 核心展示 | Accuracy-Cost Curve、Budget Sweep、Reward Ablation、Failure Analysis |
 | 项目定位 | 研究型工程复现与扩展，不声称首次提出成本感知搜索 |
 | 协作方式 | 学习与交付并重；核心或高学习价值任务让用户参与编写，机械或低学习价值任务由 Codex 直接完成，完成后统一讲解和测试 |
+| 代码注释 | 项目自写代码默认使用中文注释/Docstring；不做无意义逐行翻译，但关键函数、数据结构、流程、设计原因和易错边界应尽量讲清，便于后续快速复习；逻辑修改时同步维护注释 |
 | 服务器同步 | 已默认授权；需要远程运行或验证时由 Codex 检查路径和 Git 状态后直接同步并报告 |
 | GitHub 同步 | 仅在阶段性节点由 Codex 提醒；必须等待用户明确同意后才能提交发布并 push |
 | 大文件传输 | 下载前评估服务器速度；明显较慢时提供固定链接、清单、校验和目标目录，由用户本地下载并手动上传 |
+| 数据划分 | SHA256 命名空间排序；200 Debug、85,247 Train、5,000内部 Validation、7,405官方 Validation 作为项目 Test；四组互斥且固定 |
+| Answer 指标 | 对齐 HotpotQA 官方评测脚本；统一标准化后计算 Exact Match 与 Token-level Precision/Recall/F1，并保留 `yes/no/noanswer` 特殊规则 |
+| Evidence 指标 | 证据表示为精确 `(title, sent_id)` 集合；按 HotpotQA 官方集合规则计算 EM/Precision/Recall/F1，重复引用先去重 |
 
 ## 5. 当前环境和资源
 
@@ -100,21 +115,21 @@
 
 ## 6. 当前阻塞项
 
-没有 M1.1 层面的阻塞：服务器已通过镜像访问固定 revision，并能流式读取 Distractor Parquet。完整数据集尚未下载，后续应先评估速度再决定服务器直下或用户本地下载上传。服务器 GPU 共享规则、可使用卡号和连续运行时长仍需确认，但 M1 数据处理不需要 GPU。服务器到 GitHub 的 SSH 连接也需后续配置或继续使用 bundle 同步，不阻塞当前开发。
+没有 M2.1 层面的阻塞：固定数据、划分和评价指标均已就绪。服务器 GPU 共享规则、可使用卡号和连续运行时长仍需确认，但 BM25 数据建模与最小索引阶段不需要 GPU。服务器到 GitHub 的 SSH 连接仍可继续使用 bundle 同步，不阻塞当前开发。
 
 ## 7. 下一项最小任务
 
-**M1.1：根据第一条真实样本解释 Context、Supporting Facts 与 Distractor 的对应关系。**
+**M2.1：理解 BM25 的检索单位并设计稳定 Evidence ID。**
 
-先由用户用自己的话说明问题、答案、两条金标准证据和八篇干扰文档各自扮演什么角色；确认理解后，再共同设计一个最小 `inspect_hotpotqa.py`，将当前一次性检查变成可重复运行的项目工具。本步仍不下载完整数据集。
+先比较文章、段落和句子三种索引粒度对 Query 匹配、上下文长度和证据定位的影响；结合 Distractor Context 设计一条可序列化语料记录，明确 `doc_id`、标题、句子列表和稳定句子级 Evidence ID 的生成规则。本步只确定数据契约和人工样例，不立即引入 BM25 库或构建全量索引。
 
 ## 8. 接下来三到五项任务
 
-1. M1.1：下载并读取少量 HotpotQA Distractor 样本，确认字段结构；
-2. M1.2：实现固定划分、Manifest 和基础数据统计；
-3. M1.3：实现 Answer EM/F1 的人工样例测试；
-4. M1.4：实现 Supporting Fact Precision/Recall/F1 的人工样例测试；
-5. M2.1：确定 BM25 文档粒度和稳定 Evidence ID 设计。
+1. M2.1：确定 BM25 文档粒度、语料记录和稳定 Evidence ID 设计；
+2. M2.2：实现 Debug 语料构建与稳定 ID 单元测试；
+3. M2.3：实现最小 BM25 索引和 `search(query, top_k)`；
+4. M2.4：实现 Retrieval Recall@K 与 Gold Coverage；
+5. M2.5：在固定 Debug Split 上生成 Retriever 诊断报告。
 
 ## 9. 最近一次测试或实验结果
 
@@ -154,9 +169,21 @@
 - Hugging Face Datasets 安装 dry-run 与正式安装通过；安装将 `fsspec 2026.7.0` 调整为满足约束的 `2026.6.0`，最终 `pip check` 返回 `No broken requirements found`；
 - HotpotQA 元数据检查通过：仓库公开、非 gated，固定 revision 为 `1908d6afbbead072334abe2965f91bd2709910ab`，Distractor 的两个 Train Parquet 和一个 Validation Parquet 总计约 342.60 MiB；
 - 固定 revision 的 Validation 流式读取通过，返回 `IterableDataset`；首条样本包含 `id/question/answer/type/level/supporting_facts/context`，问题类型为 `comparison`、难度为 `hard`，10 篇 Context 中 2 篇支持文档的句子共同推出答案 `yes`；
+- `scripts/inspect_hotpotqa.py` 通过 Python 编译和无副作用导入检查；服务器实际运行再次得到固定样本 `5a8b57f25542995d1e6f1371`、10篇 Context、2条 Supporting Facts，并输出 `hotpotqa_inspection=PASS`；
+- Supporting Fact 配对的人工样例测试通过；真实样本检查输出2篇 `SUPPORT`、8篇 `DISTRACTOR` 和两条 `GOLD sent_id=0` 证据，最终输出 `hotpotqa_inspection=PASS`；
+- 固定 revision 文件清单确认：两个 Train 分片分别为165,624,177和166,162,479字节，Validation 为27,452,575字节，总计359,239,231字节（约342.60 MiB）；8 MiB 测速为3.55 MiB/s。
+- 三个 Parquet 的 Hub LFS SHA256 与服务器实际文件逐一一致；PyArrow 可读取全部文件元数据，Train 两个分片分别45,224和45,223行，Validation 为7,405行，总计97,852行，顶层字段为 `id/question/answer/type/level/supporting_facts/context`；
+- Manifest JSON 解析和全量反向验证通过：3个相对路径唯一且文件存在，逐文件大小、SHA256、Parquet 行数、Split 行数与全局3文件/97,852行/359,239,231字节合计全部一致，输出 `manifest_verification=PASS`；
+- 固定划分候选分析通过：官方 Train 90,447个 ID、官方 Validation 7,405个 ID 均无重复且交集为0；候选 Debug/Train/Validation/Test 数量为200/85,247/5,000/7,405，四组无交集。Debug 含157条 bridge、43条 comparison，以及50条 easy、122条 medium、28条 hard；官方 Validation 7,405条全部为 hard；
+- `tests/test_splits.py` 的4项标准库单元测试全部通过；额外 Smoke Test 返回1/2/1/2条 Debug/Train/Validation/Test，并输出 `split_smoke_test=PASS`。当前只完成纯划分逻辑，尚未写出真实 Split Manifest；
+- 真实 Split Manifest 连续生成两次的 SHA256 均为 `eaf4174ca0e10475236f31520a80fe720da8faced333c294b7d961bd41147229`；生成结果为200/85,247/5,000/7,405条 Debug/Train/Validation/Test，重新从 Parquet 推导后数量、显式 ID、ID 摘要、来源 Manifest 摘要和四组无交集检查全部通过，输出 `real_split_manifest_verification=PASS`；
+- 中文注释规范落地后，相关 Python 文件编译和4项划分单元测试仍通过；重新生成的 Split Manifest SHA256 保持 `eaf4174ca0e10475236f31520a80fe720da8faced333c294b7d961bd41147229`，输出 `comment_localization_regression=PASS`；
+- Answer 标准化/EM 的4项测试与原有4项划分测试共8项全部通过；Smoke Test 验证 `The Eiffel Tower.` 与 `eiffel tower`、`YES!` 与 `yes` 均匹配，而 `Ed Wood` 与 `Edward Wood` 不匹配，输出 `answer_em_smoke_test=PASS`；
+- Answer F1 新增5项边界测试后，全部13项项目测试通过；完全匹配得到1.0，`eiffel tower paris` 对 `eiffel tower` 得到 Precision=2/3、Recall=1、F1=0.8，重复 Token 样例得到2/3，`yes indeed` 对 `yes` 按类别规则得到0，输出 `answer_f1_smoke_test=PASS`；
+- Evidence 指标新增7项测试后，全部20项项目测试通过；真实样例的完整两条证据得到 EM/P/R/F1=1，漏一条得到 P=1、R=0.5、F1=2/3，额外引用 Distractor 得到 P=2/3、R=1、F1=0.8，输出 `evidence_metrics_smoke_test=PASS`；
 - 缓存核对显示用户级 Datasets 目录原有约 4.3 GiB 其他 JSON 缓存；本次 HotpotQA Hub 缓存仅约 36 KiB 元数据，未下载约 342.60 MiB 的完整 Distractor Parquet；
 - `AGENTS.md`、`PROJECT.md`、`PROGRESS.md` 和 `README.md` 的学习型协作原则已完成一致性检查；
-- 因为还没有数据、评价或 RAG 核心实现，当前不存在可报告的 Answer、Evidence、Retrieval 或训练指标；
+- 当前已有经过人工样例验证的 Answer/Evidence 指标函数，但尚未运行模型或 Retriever 的数据集级评估，因此不存在可报告的 Answer、Evidence、Retrieval 或训练结果；
 - 当前不存在任何 SFT/GRPO Checkpoint。
 
 ## 10. 重要文件与运行命令
@@ -171,6 +198,16 @@
 - `src/budgetrag/__init__.py`：最小 Python 导入包入口。
 - `scripts/check_environment.py`：已完成验收的可重复环境检查脚本。
 - `scripts/smoke_test_qwen.py`：固定模型 revision 的离线 Tokenizer、单卡权重加载和确定性生成 Smoke Test。
+- `scripts/inspect_hotpotqa.py`：固定版本、流式读取 HotpotQA Distractor Validation 第一条样本的最小检查脚本。
+- `data/manifests/hotpotqa_distractor_1908d6af.json`：固定 revision 原始 Parquet 的来源、路径、哈希、大小和行数清单。
+- `src/budgetrag/datasets/splits.py`：确定性四分法的纯函数实现。
+- `tests/test_splits.py`：划分确定性、互斥性、覆盖性与非法输入的单元测试。
+- `scripts/create_hotpotqa_splits.py`：读取真实 Parquet 并调用纯函数生成固定划分 Manifest 的 I/O 脚本。
+- `data/manifests/hotpotqa_distractor_splits_v1.json`：四组数量、来源规则、ID 摘要、类型/难度统计及 Debug/Validation 显式 ID 清单。
+- `src/budgetrag/evaluation/answer_metrics.py`：HotpotQA 答案标准化、Exact Match 与 Token-level F1/Precision/Recall 纯函数。
+- `tests/test_answer_metrics.py`：答案标准化、EM 和 F1 的人工边界样例单元测试。
+- `src/budgetrag/evaluation/evidence_metrics.py`：句子级 Supporting Fact EM/Precision/Recall/F1 纯函数。
+- `tests/test_evidence_metrics.py`：Evidence 完全匹配、漏检、多检、空集合、去重和严格 ID 匹配测试。
 
 当前可用的只读检查命令：
 
@@ -205,6 +242,12 @@ python scripts/check_environment.py
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 python scripts/smoke_test_qwen.py
+```
+
+当前 HotpotQA 流式样本检查命令：
+
+```bash
+HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_XET=1 python scripts/inspect_hotpotqa.py
 ```
 
 当前最小依赖一致性检查命令：

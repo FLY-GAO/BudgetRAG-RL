@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "dataset": {
+    "id": "hotpotqa/hotpot_qa",
+    "config": "distractor",
+    "revision": "1908d6afbbead072334abe2965f91bd2709910ab",
+    "format": "parquet",
+    "source": "https://huggingface.co/datasets/hotpotqa/hotpot_qa/tree/1908d6afbbead072334abe2965f91bd2709910ab/distractor"
+  },
+  "storage": {
+    "raw_root": "data/raw/hotpotqa/1908d6afbbead072334abe2965f91bd2709910ab"
+  },
+  "splits": {
+    "train": {
+      "num_rows": 90447,
+      "files": [
+        {
+          "path": "distractor/train-00000-of-00002.parquet",
+          "size_bytes": 165624177,
+          "num_rows": 45224,
+          "sha256": "76d3bb3048a7cc73c1958107c0c5872a00d7e7d00c105b81e92f6769e7822e68"
+        },
+        {
+          "path": "distractor/train-00001-of-00002.parquet",
+          "size_bytes": 166162479,
+          "num_rows": 45223,
+          "sha256": "713661628434fbb19fff7392e2e321e4ed107e3c7c7784d0690946e5f722763f"
+        }
+      ]
+    },
+    "validation": {
+      "num_rows": 7405,
+      "files": [
+        {
+          "path": "distractor/validation-00000-of-00001.parquet",
+          "size_bytes": 27452575,
+          "num_rows": 7405,
+          "sha256": "c20b638ca82b21d04fe12e14ff417ad05153d4d215a65de54497fca4e972f7c6"
+        }
+      ]
+    }
+  },
+  "totals": {
+    "num_files": 3,
+    "num_rows": 97852,
+    "size_bytes": 359239231
+  }
+}
