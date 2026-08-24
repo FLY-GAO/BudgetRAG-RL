@@ -1,0 +1,38 @@
+{
+  "corpus": {
+    "contains_answer": false,
+    "contains_gold_labels": false,
+    "contains_question": false,
+    "evidence_unit": "sentence",
+    "name": "hotpotqa_distractor_debug_corpus_v1",
+    "retrieval_scope": "per_sample_distractor_context",
+    "retrieval_unit": "context_paragraph"
+  },
+  "id_scheme": {
+    "doc_id": "hpqa:v1:<first 20 hex chars of versioned title+sentences SHA256>",
+    "evidence_id": "<doc_id>:sent:<sent_id>"
+  },
+  "output": {
+    "format": "jsonl",
+    "path": "data/processed/hotpotqa/debug_corpus_v1.jsonl",
+    "sha256": "2ed592cb5212bbf0b2d0fd68ceded8eb9f4d6d4945ac6591492f6b010a55bbc1",
+    "size_bytes": 2981408
+  },
+  "schema_version": 1,
+  "sources": {
+    "raw_manifest": "data/manifests/hotpotqa_distractor_1908d6af.json",
+    "raw_manifest_sha256": "00a64d51313e0d5221d823c4b4640f3ad269d536fd58aaf88d1ef3c09894c8cd",
+    "split_manifest": "data/manifests/hotpotqa_distractor_splits_v1.json",
+    "split_manifest_sha256": "eaf4174ca0e10475236f31520a80fe720da8faced333c294b7d961bd41147229"
+  },
+  "statistics": {
+    "document_occurrences": 1979,
+    "gold_evidence_count": 490,
+    "mapped_gold_evidence_count": 490,
+    "max_documents_per_sample": 10,
+    "min_documents_per_sample": 3,
+    "sample_corpora": 200,
+    "sentence_occurrences": 7970,
+    "unique_doc_ids": 1975
+  }
+}

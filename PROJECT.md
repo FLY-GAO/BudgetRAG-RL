@@ -126,7 +126,11 @@ Question → Search → Observation → Search → Observation → Answer
 
 ### BM25
 
-第一版只使用 BM25，因为它简单、确定、易于复现，可以把研究重点放在 Agent Policy 而不是 Retriever 调参上。初始 Observation 使用 `title + doc_id/sent_id + truncated text`，Top-K 从 3～5、最大搜索次数从 3～4 起步，最终值由 Retriever Recall、上下文长度和显存实测决定。Dense、Hybrid 和 Reranker 均为后续扩展。
+第一版只使用 BM25，因为它简单、确定、易于复现，可以把研究重点放在 Agent Policy 而不是 Retriever 调参上。Distractor 开发环境采用每道题自带 Context 组成的独立候选池，以及“段落级检索、句子级引用”：每个 Context 的标题和句子列表组成一条 BM25 记录，Observation 返回带编号的原始句子，Agent 最终引用具体 Evidence ID。这样既保留标题、相邻句和代词指代等检索上下文，又能按 HotpotQA Supporting Facts 精确评价证据。Retriever 语料不保存问题、答案或 Gold 标签；这些信息只由评估层从固定原始数据读取，避免泄漏到检索结果。
+
+稳定 `doc_id` 由版本化规则对原始标题和完整句子列表计算 SHA256 摘要，不能只依赖标题；固定数据中确实存在同标题、不同文本版本。句子 ID 采用 `<doc_id>:sent:<sent_id>`，保证检索结果、Agent Action 和原始句子之间可追溯。初始 Observation 使用 `title + doc_id/sent_id + truncated text`，Top-K 从 3～5、最大搜索次数从 3～4 起步，最终值由 Retriever Recall、上下文长度和显存实测决定。Dense、Hybrid 和 Reranker 均为后续扩展。
+
+Distractor 的每题候选池只有3～10个段落，第一版使用标准库实现可解释的内存BM25：Query和Document共用确定性Unicode Tokenizer，默认 `k1=1.5`、`b=0.75`，使用正值IDF、TF饱和与长度归一化。重复Query Token先去重，防止Agent通过关键词堆砌放大分数；并列分数按稳定 `doc_id` 排序。该实现只服务受控开发环境，FullWiki阶段需要换成Pyserini/Lucene等可扩展索引，不能把小候选池结果外推为全局检索效果。
 
 ### Qwen2.5-3B-Instruct
 
@@ -226,6 +230,8 @@ lambda_search ∈ {0, 0.01, 0.03, 0.05, 0.08}
 - 搜索成本：Average/P50/P90 Search Calls、Retrieved/Generated Tokens、可选 Latency；
 - Retriever 诊断：Retrieval Recall@K、Gold Supporting Fact Coverage、查询耗时和 Retrieval Upper Bound；
 - Agent 行为：Invalid Action、Empty Query、Duplicate Query、Budget Violation、Premature Stop、Over-search 比例。
+
+Retriever的 `Document Recall@K` 按唯一Gold标题计算Top-K召回的相关段落比例；`Gold Evidence Coverage@K` 按精确 `(title, sent_id)` 计算Top-K完整段落覆盖的Supporting Fact比例。前者衡量相关段落是否找到，后者衡量回答所需句子是否实际可见；两者都对重复文档和重复Gold标注去重，并额外记录是否覆盖全部Gold。当前Distractor Observation返回完整段落，后续若增加截断，还需单独区分“Retriever已召回”和“截断后Observation仍覆盖”。
 
 ### 核心实验
 

@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-24（Asia/Shanghai）
-> **当前里程碑：** M1 已完成，准备 M2.1 BM25 语料与 Evidence ID 设计
+> **当前里程碑：** M2已完成，准备M3.1严格Search/Answer Action Schema
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0 环境和 M1 数据/指标阶段均已完成：HotpotQA 固定版本原始数据、原始/Split Manifest、确定性四分法、Answer EM/F1 和 Supporting Fact EM/P/R/F1 均通过可重复测试。下一步进入 M2 BM25 Retriever；Agent、SFT 和 GRPO 均未开始，也没有正式实验结果或 Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。该报告仍是dirty工作区上的开发诊断，不是FullWiki或正式发布实验。Agent、SFT和GRPO尚未开始，也没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -55,15 +55,27 @@
 - 创建 `budgetrag.evaluation.answer_metrics`，实现与 HotpotQA 官方评测一致的答案标准化顺序（小写、删除 ASCII 标点、删除英文冠词、合并空白）和 Exact Match；加入中文 Docstring 与人工样例单元测试。
 - 在 `answer_metrics` 中实现官方 Token-level Answer F1：使用 `Counter` 多重集合交集计算匹配 Token，返回 F1/Precision/Recall，并对 `yes/no/noanswer` 类别答案和空答案保持官方特殊行为；M1.3 完成。
 - 创建 `budgetrag.evaluation.evidence_metrics`，以 `(title, sent_id)` 集合计算 Supporting Fact EM、Precision、Recall 和 F1，覆盖漏证据、多余证据、重复证据、空集合及严格标题/句号匹配；M1.4 和整个 M1 完成。
+- 完成 M2.1 检索粒度与 ID 设计：BM25 按 HotpotQA Context 段落检索，Agent 按句子引用；全量只读统计发现 507,494 个唯一标题中有 1,821 个标题对应多个文本版本，因此 `doc_id` 不能只依赖标题。
+- 创建 `budgetrag.retrieval.corpus.build_document_record`：使用标题和原始句子列表的版本化 SHA256 摘要生成稳定 `doc_id`，为每句话生成可追溯 `evidence_id`，同时保留原始句子和供 BM25 使用的 `index_text`；真实 Scott Derrickson 样例固定为 `hpqa:v1:41f9fa70f5667317f6cc`。
+- 在 `corpus.py` 中增加 `build_sample_documents`，将一道题的并行标题/句子列表转为保持原顺序的 `DocumentRecord` 列表，并拒绝列长度错位、单题重复标题和重复 `doc_id`；`Ed Wood`/`Ed Wood (film)` 人工样例验证二者具有不同 ID。M2.2 的纯转换子步骤完成，Parquet I/O 尚未开始。
+- 创建 `scripts/build_debug_corpus.py`：根据来源/Split Manifest 分批扫描两个 Train Parquet，只选择固定200条 Debug 样本；按 Split ID 顺序构建每题独立的 Context 语料，并在写出前验证全部 Gold `(title, sent_id)` 都能映射到内部 Evidence ID。
+- 生成服务器端 `data/processed/hotpotqa/debug_corpus_v1.jsonl` 及可追踪 Manifest；实际包含200个按题语料、1,979次段落出现、1,975个唯一 `doc_id`、7,970次句子出现和490条已完整映射的 Gold Evidence。JSONL 不包含 question、answer 或 Gold 标签，M2.2 完成。
+- 将代码直接使用且服务器已安装的 `pyarrow==25.0.1` 补为 `pyproject.toml` 直接依赖；editable metadata、`pip check` 和全部测试通过。
+- 创建 `budgetrag.retrieval.bm25.tokenize`：统一对 Query 和 `index_text` 提取 Unicode 字母/数字片段并使用 `casefold()` 归一化；第一版不删除停用词、不做词干还原或同义词扩展，先保证规则简单、确定、可解释。M2.3 的分词子步骤完成。
+- 在 `budgetrag.retrieval.bm25` 中实现单题内存 `BM25Index`：预计算词频、文档频率和平均长度，使用 `k1=1.5`、`b=0.75` 的TF饱和/长度归一化公式和正值IDF，提供 `scores(query)` 与确定性 `search(query, top_k)`。
+- BM25 Query重复Token先去重，防止Agent关键词堆砌；并列分数使用稳定 `doc_id` 作为后备排序键。人工 `Ed Wood` 样例中人物段落排在电影干扰段落之前，M2.3完成。
+- 创建 `budgetrag.evaluation.retrieval_metrics.retrieval_scores`：按唯一Gold标题计算Document Recall，按精确 `(title, sent_id)` 计算Gold Evidence Coverage，并返回是否覆盖全部Gold文档/句子的布尔诊断；重复输入先去重，空Gold视为数据错误。
+- 人工多跳样例验证K从1增至2时只增加电影干扰项，Recall/Coverage保持0.5；K=3召回第二篇Gold文档后两项均升至1，M2.4完成。
+- 创建固定配置 `configs/retriever/bm25_debug_original_question_v1.json` 和 `scripts/evaluate_debug_retriever.py`；按`sample_id`连接无标签Debug JSONL与原始Question/Supporting Facts，只搜索一次完整候选排名并按K=1～5前缀计算指标，保存逐样本结果、Top-5 Miss、P50/P90延迟和完整来源/代码哈希。
+- 完成200条Debug原问题BM25诊断：Top-5平均Document Recall为0.8775、Evidence Coverage为0.874167、全Gold Evidence成功率为0.765；全候选Retrieval Upper Bound为1，47条Top-5 Miss已单独保存。
+- 完成400次Gold标题Oracle Query诊断：目标文档Top-1/3/5成功率分别为0.8725/0.97/0.995；原问题Miss主要来自第二跳实体未出现在初始Query，而不是目标段落不存在。两次运行的确定性结果摘要均为 `525e8e19edc154642acccad254c1c8cf1c97c488f9ff85fe94972ee50b27e9b0`，M2.5和M2验收完成。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
 
 ## 3. 尚未完成事项
 
-- HotpotQA 下载、固定划分、Manifest 与数据统计；
-- Answer EM/F1 和 Supporting Fact 指标及测试；
-- BM25 索引、搜索接口和 Retrieval Recall@K；
+- M2阶段提交后的干净Git快照重跑与发布级结果固化；
 - Search/Answer Action、Parser、Agent Environment 和 Trajectory；
 - Direct、Fixed RAG、Fixed 2-Step 和 ReAct Baseline；
 - SFT 数据、LoRA SFT、GRPO、Reward Sweep；
@@ -75,6 +87,14 @@
 | --- | --- |
 | 数据集 | 第一阶段 HotpotQA Distractor；FullWiki 仅在基础流程稳定后 |
 | Retriever | 第一版 BM25；Dense/Hybrid 后置 |
+| 检索粒度 | Distractor 第一版按 Context 段落检索，Observation 保留编号句子，Agent 按句子引用 Evidence |
+| Distractor 检索范围 | 每道题自带的3～10个 Context 组成独立候选池；这是开发环境，不等同于 FullWiki 全局检索 |
+| BM25 Tokenizer | Query 与 Document 共用 Unicode 字母/数字提取和 `casefold()`；标点/连字符作为边界，第一版不做停用词、词干或语义扩展 |
+| Distractor BM25 | 纯Python单题内存索引，默认 `k1=1.5`、`b=0.75`；正值IDF、TF饱和、长度归一化、Query Token去重、并列按 `doc_id` 排序；FullWiki时换可扩展实现 |
+| Retriever指标 | Document Recall@K按唯一Gold标题；Evidence Coverage@K按精确Gold `(title, sent_id)`；同时记录是否覆盖全部Gold，重复项不重复计数 |
+| M3初始Top-K | 暂定3：Gold标题定向Query Top-3成功率0.97，优先控制Observation Token；Top-K=5作为更高召回对照，最终值由Agent/Baseline实测决定 |
+| 稳定 ID | `doc_id` 使用版本化的标题+原始句子 SHA256 摘要前20位；`evidence_id=<doc_id>:sent:<sent_id>`；固定期望值测试保护兼容性 |
+| 防答案泄漏 | Retriever JSONL 只保存 `sample_id` 和 Documents；question、answer、Supporting Facts 继续由评估层从原始数据读取 |
 | 主模型 | Qwen2.5-3B-Instruct |
 | 动作空间 | 只保留 `search` 和 `answer` |
 | 动作格式 | 严格 JSON，使用稳定 Evidence ID |
@@ -115,21 +135,21 @@
 
 ## 6. 当前阻塞项
 
-没有 M2.1 层面的阻塞：固定数据、划分和评价指标均已就绪。服务器 GPU 共享规则、可使用卡号和连续运行时长仍需确认，但 BM25 数据建模与最小索引阶段不需要 GPU。服务器到 GitHub 的 SSH 连接仍可继续使用 bundle 同步，不阻塞当前开发。
+没有M3.1层面的阻塞：Retriever已通过受控Distractor开发环境验收。服务器GPU共享规则仍需在接入模型前确认，但Action Schema、Parser和手工Agent Loop阶段不需要GPU。本次M2报告记录的服务器Git基线为`c94ef55`且`dirty=true`，同时保存了配置/代码哈希；它足以用于开发决策，但阶段提交后应在干净快照上重跑，才能作为发布级结果。
 
 ## 7. 下一项最小任务
 
-**M2.1：理解 BM25 的检索单位并设计稳定 Evidence ID。**
+**M3.1：设计并实现严格Search/Answer Action Schema。**
 
-先比较文章、段落和句子三种索引粒度对 Query 匹配、上下文长度和证据定位的影响；结合 Distractor Context 设计一条可序列化语料记录，明确 `doc_id`、标题、句子列表和稳定句子级 Evidence ID 的生成规则。本步只确定数据契约和人工样例，不立即引入 BM25 库或构建全量索引。
+先明确Search和Answer两种JSON动作的必需字段、禁止字段、类型约束和错误类别；实现最小数据结构与序列化约定，但先不连接模型。下一子步再实现严格Parser，并用手工合法/非法JSON测试，确保格式错误不会让Agent Environment崩溃。
 
 ## 8. 接下来三到五项任务
 
-1. M2.1：确定 BM25 文档粒度、语料记录和稳定 Evidence ID 设计；
-2. M2.2：实现 Debug 语料构建与稳定 ID 单元测试；
-3. M2.3：实现最小 BM25 索引和 `search(query, top_k)`；
-4. M2.4：实现 Retrieval Recall@K 与 Gold Coverage；
-5. M2.5：在固定 Debug Split 上生成 Retriever 诊断报告。
+1. M3.1：定义Search/Answer Action Schema及合法/非法人工样例；
+2. M3.2：实现严格Action Parser和错误分类单元测试；
+3. M3.3：实现预算、终止原因和Observation更新的手工Agent Loop；
+4. M3.4：实现Trajectory JSONL序列化、回放和Evidence追溯；
+5. M2阶段提交后，在服务器干净Git快照上重跑Retriever诊断，形成发布级可追溯结果。
 
 ## 9. 最近一次测试或实验结果
 
@@ -137,7 +157,7 @@
 - 本轮执行了仓库结构、Git 差异、服务器环境和三端同步检查；
 - 八份文档覆盖检查已通过修订：项目定义、主线决策和当前状态一致，执行门槛与验收信息已补入 `PROJECT.md`；
 - 已验证四份早期设计文档删除后均不存在，仓库根目录其他文件仍存在；
-- 早期目录骨架和忽略规则曾通过存在性检查；当前已按需精简，尚未创建任何 Retriever、Agent 或训练功能代码；
+- 早期目录骨架和忽略规则曾通过存在性检查；M1清理时尚未创建Retriever、Agent或训练代码，当前已按需创建Retriever模块，Agent和训练模块仍未开始；
 - 占位清理检查通过：仓库内 `.gitkeep` 数量为 0，计划删除的目录均在删除前确认只含占位文件；`src/budgetrag/datasets/` 不再被全局 `datasets/` 规则误忽略；
 - 服务器同步脚本的根目录锚定排除规则检查通过：根目录 `datasets/` 被排除，而未来源码目录 `src/budgetrag/datasets/` 可正常进入同步归档；重新同步后的服务器结构检查输出 `post_cleanup_structure_check=PASS`；
 - M0 实现提交 `7cee0e0` 已成功推送至 GitHub `main`；推送后本地 `main` 与 `origin/main` 核对一致，服务器项目文件也已通过受保护的增量同步更新；
@@ -181,6 +201,18 @@
 - Answer 标准化/EM 的4项测试与原有4项划分测试共8项全部通过；Smoke Test 验证 `The Eiffel Tower.` 与 `eiffel tower`、`YES!` 与 `yes` 均匹配，而 `Ed Wood` 与 `Edward Wood` 不匹配，输出 `answer_em_smoke_test=PASS`；
 - Answer F1 新增5项边界测试后，全部13项项目测试通过；完全匹配得到1.0，`eiffel tower paris` 对 `eiffel tower` 得到 Precision=2/3、Recall=1、F1=0.8，重复 Token 样例得到2/3，`yes indeed` 对 `yes` 按类别规则得到0，输出 `answer_f1_smoke_test=PASS`；
 - Evidence 指标新增7项测试后，全部20项项目测试通过；真实样例的完整两条证据得到 EM/P/R/F1=1，漏一条得到 P=1、R=0.5、F1=2/3，额外引用 Distractor 得到 P=2/3、R=1、F1=0.8，输出 `evidence_metrics_smoke_test=PASS`；
+- M2.1 新增5项语料记录测试后，全部25项项目测试通过；测试覆盖稳定且固定的 `doc_id`、内容变化、句子 Evidence ID、JSON 序列化、索引文本和非法输入，Python 语法编译检查通过；
+- M2.2 单题聚合新增3项测试后，全部28项项目测试通过；测试覆盖原始顺序、`doc_id` 唯一性、错位 Context 列和重复标题，Python 语法编译检查继续通过；
+- Debug 语料连续生成两次均得到 SHA256 `2ed592cb5212bbf0b2d0fd68ceded8eb9f4d6d4945ac6591492f6b010a55bbc1`，文件大小2,981,408字节；200条记录顺序、字段隔离、Manifest大小/哈希和490/490 Gold Evidence 映射全部通过，输出 `debug_corpus_verification=PASS`；
+- M2.3 Tokenizer 新增5项测试后，全部33项项目测试通过；覆盖大小写/标点、撇号/连字符/下划线、Unicode字母和数字、无词文本及非法类型，Python语法编译检查通过；
+- M2.3 BM25新增7项评分/搜索测试后，全部40项项目测试通过；覆盖稀有词、TF饱和、长度归一化、Query重复词、确定性并列排序、Top-K边界和非法参数。
+- 人工Query `Ed Wood American` 的真实Smoke Test中，8-Token人物段落得分1.703839，24-Token电影干扰段落得分1.166375，Scott Derrickson段落得分0.162843；排序符合预期并输出 `bm25_search_smoke_test=PASS`。这是三文档功能检查，不是数据集级Retriever指标。
+- M2.4新增6项Retriever指标测试后，全部46项项目测试通过；覆盖全部召回、文档/句子比例差异、纯干扰结果、严格句号、重复输入和空Gold错误。
+- 人工多跳Smoke Test得到Top-1 Recall/Coverage=0.5/0.5，Top-2加入电影干扰后仍为0.5/0.5，Top-3覆盖两篇Gold文档后为1/1，并输出 `retrieval_metrics_smoke_test=PASS`；这不是200条数据集结果。
+- M2.5固定200条开发诊断中，原问题K=1～5的平均Document Recall依次为0.4/0.66/0.78/0.84/0.8775，平均Evidence Coverage为0.397583/0.657417/0.780417/0.839583/0.874167，全Gold Evidence成功率为0/0.41/0.595/0.705/0.765。
+- 最终一次开发诊断的Search延迟P50/P90为0.038325/0.058333毫秒；候选池极小且计时会随运行波动，只能作为本机开发诊断，不能外推到FullWiki或生产延迟。
+- 47条Top-5 Miss中，45条只漏1篇Gold文档、2条漏2篇；漏检Gold文档排在第6～10名的次数分别为14/13/7/5/10。400次Gold标题定向Query的rank分布为Top-1 349条、Top-2 30条、Top-3 9条、Top-4 3条、Top-5 7条、Top-7和Top-9各1条。
+- 最终逐样本结果SHA256为`cc8d5e7a91f36db1323eb9fbd5843db5c898d3cded0ab54030736e940c9eb164`，Top-5 Miss文件SHA256为`0688299ab39656ee7a0f1d20322070ae78848c7a49b507c31fee5915dc668b59`；输出验证为200/47条且Manifest/代码/配置来源检查通过。
 - 缓存核对显示用户级 Datasets 目录原有约 4.3 GiB 其他 JSON 缓存；本次 HotpotQA Hub 缓存仅约 36 KiB 元数据，未下载约 342.60 MiB 的完整 Distractor Parquet；
 - `AGENTS.md`、`PROJECT.md`、`PROGRESS.md` 和 `README.md` 的学习型协作原则已完成一致性检查；
 - 当前已有经过人工样例验证的 Answer/Evidence 指标函数，但尚未运行模型或 Retriever 的数据集级评估，因此不存在可报告的 Answer、Evidence、Retrieval 或训练结果；
@@ -208,6 +240,17 @@
 - `tests/test_answer_metrics.py`：答案标准化、EM 和 F1 的人工边界样例单元测试。
 - `src/budgetrag/evaluation/evidence_metrics.py`：句子级 Supporting Fact EM/Precision/Recall/F1 纯函数。
 - `tests/test_evidence_metrics.py`：Evidence 完全匹配、漏检、多检、空集合、去重和严格 ID 匹配测试。
+- `src/budgetrag/retrieval/corpus.py`：段落级 `DocumentRecord`、句子级 `Evidence ID`、版本化稳定 ID 和单题 Context 聚合函数。
+- `tests/test_corpus.py`：稳定 ID 固定值、内容变化、Evidence 映射、JSON 序列化、索引文本、单题聚合与非法输入测试。
+- `scripts/build_debug_corpus.py`：从固定 Manifest/Parquet 构建无答案泄漏的按题 Debug JSONL，并验证 Gold Evidence 映射。
+- `data/manifests/hotpotqa_debug_corpus_v1.json`：Debug 语料来源、ID规则、输出路径/哈希和真实统计；实际 JSONL 位于服务器 Git 忽略目录。
+- `src/budgetrag/retrieval/bm25.py`：确定性Tokenizer、单题内存BM25评分和 `search(query, top_k)`。
+- `tests/test_bm25.py`：Tokenizer、TF/IDF/长度归一化行为、确定排序、Top-K与非法参数测试。
+- `src/budgetrag/evaluation/retrieval_metrics.py`：单样本Document Recall、Gold Evidence Coverage和全Gold覆盖诊断。
+- `tests/test_retrieval_metrics.py`：Retriever指标完全/部分/零覆盖、严格句号、去重和空Gold测试。
+- `configs/retriever/bm25_debug_original_question_v1.json`：固定原问题Query、K=1～5、BM25参数、Oracle诊断和输出目录。
+- `scripts/evaluate_debug_retriever.py`：生成逐样本完整排名、K前缀指标、Miss文件、延迟、Oracle Gold标题诊断和可追溯汇总。
+- 服务器 `outputs/retrieval/bm25_debug_original_question_v1/`：`summary.json`、`per_sample.jsonl`和`misses_at_5.jsonl`；属于Git忽略的开发输出。
 
 当前可用的只读检查命令：
 
@@ -254,6 +297,12 @@ HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_XET=1 python scripts/inspect_ho
 
 ```bash
 python -m pip check
+```
+
+当前 Debug Retriever 语料构建命令：
+
+```bash
+PYTHONPATH=src python scripts/build_debug_corpus.py
 ```
 
 数据、Baseline、SFT 和 GRPO 命令尚未创建，不能提前填写伪命令。

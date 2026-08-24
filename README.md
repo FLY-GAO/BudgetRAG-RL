@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0 环境与 M1 HotpotQA 数据/指标阶段已完成，准备进入 M2 BM25 Retriever。**
+🚧 **开发中：M0～M2开发环境已完成，准备进入M3 Agent Loop。**
 
-目前已完成问题定义、技术路线、算力可行性评估、服务器环境、固定版本 HotpotQA Distractor 数据、确定性四分法以及 Answer/Evidence 基础指标与测试；Retriever、Agent、SFT、GRPO 和正式实验尚未完成。仓库当前没有可发布的实验结果或 Checkpoint。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标，以及按题BM25搜索和200条Debug Retriever开发诊断；Agent、SFT、GRPO和正式FullWiki实验尚未开始。当前开发报告明确记录dirty Git状态和局限，不作为正式发布指标或简历数字。
 
 ## 要解决的问题
 
@@ -71,7 +71,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | --- | --- | --- |
 | M0 | 服务器、Git、Python/GPU 环境与仓库骨架 | 已完成 |
 | M1 | HotpotQA、答案/证据指标与测试 | 已完成 |
-| M2 | BM25 检索环境 | 准备开始（M2.1） |
+| M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 未开始 |
 | M4 | Direct / Fixed RAG / ReAct Baseline | 未开始 |
 | M5 | SFT 数据与 LoRA SFT | 未开始 |
@@ -91,7 +91,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 
 ## 实验结果
 
-实验尚未开始。本节将在结果能够由代码、配置、日志和逐样本输出复现后补充。仓库不会提前填写预测数据，也不会把计划中的模型、Checkpoint 或改进幅度描述成已经完成。
+正式FullWiki、模型Baseline、SFT和GRPO实验尚未开始。M2已生成可复现的200条Debug Retriever开发诊断，但该运行明确记录了dirty Git状态，只用于阶段验收和设计决策；阶段提交后将在干净快照上重跑，再决定是否把指标写入公开结果或简历。仓库不会填写预测数据或虚假提升幅度。
 
 ## 项目定位
 
