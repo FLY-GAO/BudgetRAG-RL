@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
-> **最后更新时间：** 2026-08-24（Asia/Shanghai）
-> **当前里程碑：** M2已完成，准备M3.1严格Search/Answer Action Schema
+> **最后更新时间：** 2026-08-26（Asia/Shanghai）
+> **当前里程碑：** M4.2 Direct开发闭环完成；M4继续推进，准备定义Fixed RAG最小Baseline
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。该报告仍是dirty工作区上的开发诊断，不是FullWiki或正式发布实验。Agent、SFT和GRPO尚未开始，也没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。该报告仍是dirty工作区上的开发诊断，不是FullWiki或正式发布实验。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4.1已完成Agent Prompt、固定revision Qwen生成接口、多步Runner及真实两步Smoke Test。M4.2 Direct已完成Question-only单条/批量生成、严格JSONL、Gold后连接评估、前10条审计、完整200条Debug开发诊断及生成长度上限诊断；200条均有效，EM=0.21、F1=0.268131、总Token=14,473，但运行Git为dirty，只能用于开发分析。下一步进入Fixed RAG。SFT和GRPO未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -14,7 +14,8 @@
 - 明确核心问题：Over-search、Under-search 与 Accuracy-Cost Trade-off；
 - 明确主线：HotpotQA → BM25 → Search/Answer Agent → LoRA SFT → GRPO；
 - 主模型确定为 `Qwen/Qwen2.5-3B-Instruct`；
-- 明确双 24GB RTX 4090 足以完成 3B LoRA/QLoRA 的简历级核心版本；
+- 明确单张 24GB RTX 4090 足以完成 Qwen2.5-3B 基础推理，3B LoRA/QLoRA 核心版本可按任务使用一张或多张空闲 GPU；
+- 更新服务器 GPU 授权：不设最多两张的限制，每次检查实时占用后可使用任意空闲卡；四张 RTX 4090 均空闲时可按任务需要使用全部四张；
 - 明确 Baseline、Reward、Budget Sweep、Ablation 和 Failure Analysis 的实验框架；
 - 核对 Search-R1、Search Wisely、R1-Searcher、OTC-PO、IKEA、StepSearch 等相关工作，项目定位调整为复现与扩展；
 - 创建项目级说明、进度交接和公开 README 文档；
@@ -69,6 +70,31 @@
 - 创建固定配置 `configs/retriever/bm25_debug_original_question_v1.json` 和 `scripts/evaluate_debug_retriever.py`；按`sample_id`连接无标签Debug JSONL与原始Question/Supporting Facts，只搜索一次完整候选排名并按K=1～5前缀计算指标，保存逐样本结果、Top-5 Miss、P50/P90延迟和完整来源/代码哈希。
 - 完成200条Debug原问题BM25诊断：Top-5平均Document Recall为0.8775、Evidence Coverage为0.874167、全Gold Evidence成功率为0.765；全候选Retrieval Upper Bound为1，47条Top-5 Miss已单独保存。
 - 完成400次Gold标题Oracle Query诊断：目标文档Top-1/3/5成功率分别为0.8725/0.97/0.995；原问题Miss主要来自第二跳实体未出现在初始Query，而不是目标段落不存在。两次运行的确定性结果摘要均为 `525e8e19edc154642acccad254c1c8cf1c97c488f9ff85fe94972ee50b27e9b0`，M2.5和M2验收完成。
+- 完成M3.1严格Action Schema：定义不可变`SearchAction`和`AnswerAction`，固定动作名称、非空Query/Answer、tuple形式Evidence及确定性JSON序列化；空Evidence保留为合法行为，未知Evidence ID留给Environment做语义检查，Parser与Environment职责边界已通过测试固定。
+- 完成M3.2严格Action Parser：仅接受顶层JSON对象和Search/Answer精确字段，不从Markdown说明中猜测或提取JSON；重复键、非标准常量、未知动作、字段缺失/多余、类型错误和空值被转换为10类稳定错误码，合法结果转换成M3.1可信动作而不执行环境语义检查。
+- 完成M3.3的Episode State子步骤：定义不可变状态快照、搜索历史、已见Evidence集合、最终回答和三类终止原因；剩余搜索预算为0不会自动终止，引用Evidence必须已见且去重，状态计数与历史长度不一致会被立即拒绝。
+- 完成M3.3的Search Observation子步骤：将真实BM25 Top-K结果逐字段复制为不可变`SearchObservation → ObservedDocument → ObservedSentence`结构，保留排名、分数、标题和稳定ID，不暴露`index_text`、Question、Answer或Gold标签，并可汇总Agent实际可见的Evidence ID集合。
+- 完成M3.3合法Search状态转移：`apply_search`在未终止且有预算时调用BM25、构造Search Observation，再原子性创建新Episode State；同步增加步骤/搜索次数与Query历史、合并去重已见Evidence，旧状态保持不变，最后一次搜索用完预算后仍等待Answer。
+- 完成M3.3合法Answer状态转移：`apply_answer`允许零预算直接回答和空Evidence，保留已见Evidence与搜索计数；引用按首次出现顺序去重，未见Evidence通过专门`UnknownEvidenceError`交给上层处理，成功后增加一步并生成`ANSWERED`终态。
+- 完成M3.3统一Step入口：`step_from_text`把原始文本依次接入Parser和合法Search/Answer转移；Parser失败、未知Evidence和超预算Search分别生成带稳定错误码的`INVALID_ACTION`或`SEARCH_BUDGET_EXCEEDED`终态，合法Search返回Observation，合法Answer正常终止。人工JSON已跑通完整Search→Observation→Answer闭环。
+- 完成M3.4 Trajectory Schema子步骤：版本化`Trajectory`从初始State连续验证每个`AgentStepResult`，检查问题/预算/步骤、搜索计数、Query历史和已见Evidence不可跳变；保存原始文本、Action、Observation、错误和每步State，终止后不可追加，并生成键/集合顺序稳定的紧凑JSON。
+- 完成M3.4严格Payload反序列化子步骤：逐层重建Action、Observation、Episode State、Step和Trajectory，复用既有领域约束，并交叉核对Schema版本、精确字段、派生预算、原始模型文本与Action、Search Query、Answer内容、引用Evidence、步骤索引和最终State；未知版本、额外字段及不一致数据不会被静默接受。
+- 完成M3.4 Trajectory JSONL子步骤：以“一行一条完整轨迹”原子写入同目录临时文件，全部序列化并`fsync`成功后才替换目标文件；读取采用Iterator逐行恢复可信对象，拒绝空行、重复JSON字段、非标准常量、损坏JSON和无效Payload，并报告准确文件与行号。成功轨迹和Parser失败轨迹的多条往返已通过测试，M3整体完成。
+- 完成M4.1 Agent Prompt Renderer子步骤：System消息固定Search/Answer JSON协议、证据引用和预算规则，User消息从活动Trajectory渲染Question、步数、搜索消耗、剩余预算、Query历史和全部已见Observation；只展示标题、可引用句子Evidence ID和原文，不展示BM25内部`index_text`或不可引用`doc_id`，函数不接收Gold Answer或Supporting Facts。终止轨迹不能继续生成Prompt，同一轨迹输出保持确定。
+- 完成M4.1 Qwen生成接口子步骤：固定Qwen2.5-3B-Instruct模型ID和revision，单设备BF16离线加载一次后可重复生成；输入经真实Chat Template和Tokenizer，使用`inference_mode()`与贪心解码，只切出新增Token并返回未经修补的原始文本、输入Token数和生成Token数。物理GPU由进程外`CUDA_VISIBLE_DEVICES`选择，源码只引用逻辑`cuda:0`。
+- 完成M4.1模型驱动单步闭环：新增真实集成脚本，从固定Debug语料和原始Parquet按`sample_id`连接Question与无标签Context，只读取`id/question`而不读取Answer或Supporting Facts；依次执行Prompt、Qwen生成、M3 Step和Trajectory追加，并输出Token、Action、Observation、预算和终止状态。首次真实运行生成合法Search，BM25返回目标人物文档，状态与轨迹连续更新。
+- 完成M4.1多步Agent Runner的确定性实现：从干净Trajectory开始，每轮重新渲染包含完整历史与Observation的Prompt，调用最小Generator协议，把原始输出交给M3并追加Trajectory，直到Environment终止或达到独立`max_steps`保护上限；`AgentLoopResult`保留逐步Generation、配置、停止原因，以及输入/生成/总Token累计。真实Qwen与Fake Generator共用同一协议，基础设施异常不会被伪装成Agent错误。
+- 完成M4.1真实多步链路首次验收：扩展原单步脚本支持可配置`max_steps`并逐步输出Action、Outcome、检索标题、预算、终止原因和累计Token；同一Qwen实例完成Search→Observation→第二轮Prompt→Answer Action。Runner与M3全程无崩溃且停止原因正确，但3B模型第二步引用了不可引用的文档`doc_id`而不是带`:sent:<n>`的句子Evidence ID，因此轨迹以`INVALID_ACTION`终止；该结果保留为Prompt歧义和模型引用失败样例。
+- 完成M4.1句子级Evidence引用修复与复测：Environment/Trajectory继续保留稳定`doc_id`用于检索追踪，但Prompt不再展示不可引用文档ID；每条句子显式渲染为`evidence_id=... | text=...`，System消息要求复制含`:sent:<number>`后缀的完整ID。定向与全量测试通过，同一真实样本第二步改为引用两个已见句子ID，轨迹以`ANSWERED`正常终止；修复前失败样例仍保留用于后续Failure Analysis。
+- 完成M4.2 Direct LLM最小定义：固定`direct_qa_v1` Prompt只接收Question并要求最短答案，不接收Retriever Context、Gold Answer或Supporting Facts；逐样本Schema保存`sample_id`、Question、原始输出、仅去除两端空白的预测答案、HotpotQA规范化答案、模型/revision/Prompt/生成配置、输入/生成/总Token及错误。空输出记录稳定`empty_output`，解释性输出不会被启发式截取，模型/CUDA异常继续上抛；Fake Generator已验证输入边界与Payload。
+- 完成M4.2真实Direct单样本闭环：新增Smoke Test从固定Debug划分选择样本，只读取`id/question/answer`，将Question单独传给Direct生成，模型完成后才由评估层连接Gold并复用M1 Answer EM/F1；固定Qwen、revision、Prompt版本与Token成本均输出。首条真实预测为`Johnny Galecki`，与Gold一致；该结果只证明生成/评估链路可用，不作为数据集级Baseline指标。
+- 完成M4.2 Direct结果JSONL持久化：逐行Payload被视为不可信输入并严格恢复领域对象，拒绝未知Schema/方法、缺失或额外字段、重复JSON键、NaN/Infinity、被篡改的规范化答案、答案与原始输出不一致、错误状态不一致及Token总数不一致；文件级检查`sample_id`唯一和配置完全一致。写入使用同目录临时文件、`flush/fsync`和`os.replace`，空输入、类型错误、重复样本、混合配置或中途异常均不会覆盖旧完整文件，读取采用带准确行号的Iterator。
+- 完成M4.2 Direct批量核心：`DirectGenerationInput`从类型上只允许`sample_id/question`进入生成阶段；`run_direct_batch`使用同一Generator按固定顺序逐条生成并拒绝空输入、重复ID或错误类型。`evaluate_direct_batch`在生成结束后要求Gold映射与结果ID集合完全一致，再计算逐样本Answer EM/F1/P/R；空输出作为空预测自然计0分。批次对象验证顺序和配置一致，派生有效/错误数、平均Answer指标及输入/生成/总Token，并输出不含Gold文本和原始预测的汇总Payload。
+- 完成M4.2真实Direct前10条开发诊断入口：固定配置从Split Manifest选择Debug前10个ID，一次扫描Parquet后把Question输入与Gold映射分离，只加载一次Qwen并按固定顺序生成；预测、逐样本Answer指标和汇总均原子写入服务器Git忽略目录。汇总记录完整实验配置、数据/代码/Git/运行时来源及输出哈希，并明确标记`development_diagnostic`。真实运行使用物理GPU 2映射逻辑`cuda:0`，10条均有效，EM=0.10、F1=0.23、总Token=699。
+- 完成M4.2前10条行为审计：按`sample_id`连接Question、Prediction、Gold与Supporting Facts，逐条标注正确、候选筛选、人物属性、目标作品、同名实体消歧、文档标题、人物交集、共演关系和专辑归属等可观察失败。审计不从最终答案臆测模型内部原因，也不新增主观人工准确率；`Doug Liman`对截断Gold的案例单独标为语义正确/Gold形式边界。结论为工程扩展`Conditional GO`、正式发布与简历使用`NO-GO`。
+- 完成M4.2完整200条运行预检：新增固定`direct_debug_200_v1`配置，并把实验入口拆为无GPU`prepare/preflight`与真实`run`两个阶段。预检严格验证配置、Raw/Split Manifest关系、两个Train Parquet的大小与SHA256、200个ID的存在性/唯一性/固定首尾顺序和输出路径；隐藏全部GPU后仍通过，且运行前后完整200条输出目录均不存在，证明没有加载模型或写入结果。
+- 完成M4.2完整200条Direct开发诊断：在用户明确暂不推送GitHub的前提下，保留dirty状态并明确降级运行。物理GPU 3当时完全空闲并映射为逻辑`cuda:0`；200/200条均生成有效非空输出，EM=0.21、F1=0.268131，输入/生成/总Token为13,507/966/14,473。预测、指标、Summary和终端日志均保存并验证哈希，逐样本ID与固定Debug顺序完全一致。
+- 完成M4.2生成长度上限诊断：`DirectBaselineResult.reached_generation_limit`只记录生成Token是否等于配置上限，不武断等同于截断；若Fake Generator返回超过上限的计数则拒绝结果。批次汇总记录达到上限的样本数，逐样本`answer_metrics.jsonl`记录布尔诊断，不修改预测、错误状态或EM/F1。旧200条预测无需迁移即可只读回放出1条达到上限，原EM/F1保持不变。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -76,7 +102,6 @@
 ## 3. 尚未完成事项
 
 - M2阶段提交后的干净Git快照重跑与发布级结果固化；
-- Search/Answer Action、Parser、Agent Environment 和 Trajectory；
 - Direct、Fixed RAG、Fixed 2-Step 和 ReAct Baseline；
 - SFT 数据、LoRA SFT、GRPO、Reward Sweep；
 - Budget 实验、消融、失败分析、Demo 和最终简历结果。
@@ -98,12 +123,32 @@
 | 主模型 | Qwen2.5-3B-Instruct |
 | 动作空间 | 只保留 `search` 和 `answer` |
 | 动作格式 | 严格 JSON，使用稳定 Evidence ID |
+| Action职责边界 | Parser检查JSON和字段结构；Environment检查预算、Evidence是否真实且已被观察等运行时语义；空Evidence是合法但可被低Reward评价的行为 |
+| Parser失败策略 | 预期内模型格式错误返回`ActionParseResult.error`而不让异常逃逸；严格拒绝Markdown包裹、多余字段、重复JSON键和非标准常量，并保留稳定错误码用于轨迹与Invalid Action统计 |
+| Episode State | 使用不可变状态快照；Search Budget只限制搜索次数，余额归零后仍允许Answer，继续Search才记为超预算；可信终态中的引用Evidence必须来自本Episode已见集合 |
+| Search Observation | BM25嵌套字典逐字段复制成不可变对象；内部保留排名、分数和稳定`doc_id`用于诊断与追踪，Prompt只暴露标题、句子Evidence ID和原文，不携带索引文本或Gold标签 |
+| Search状态转移 | 底层`apply_search`只处理已通过Parser和预算检查的合法路径；检索与Observation全部成功后用`dataclasses.replace`创建新State，失败不会部分修改旧State；预期Agent违规由上层Loop转换成终止结果 |
+| Answer状态转移 | Answer不消耗Search Budget；空引用合法，重复引用稳定去重，未见Evidence是Environment语义错误；只有验证成功才创建含最终答案与引用的`ANSWERED`终态 |
+| 统一Step结果 | `AgentStepResult`保存原始文本、Outcome、可信Action、可选Observation、新State及可选错误；结果对象自身检查字段一致性，模型预期错误转换成终态，已终止State或错误Python类型仍作为程序错误尽早暴露 |
+| Trajectory Schema | 使用版本号1和不可变Step序列；初始State加每步`state_after`可重建状态链，Search Observation保留Evidence ID与原文，集合排序后再写JSON；同一轨迹必须产生相同JSON字符串 |
+| Trajectory反序列化 | 磁盘Payload视为不可信输入，必须逐层重建领域对象并重新执行约束；拒绝未知字段和未知Schema版本，冗余字段用于一致性校验而不是作为第二份事实来源 |
+| Trajectory JSONL | 一行一条版本化轨迹；同目录临时文件写完并`fsync`后使用`os.replace`原子替换；读取使用Iterator并对错误附带文件和行号，不允许空行或宽松JSON |
+| Agent Prompt | 固定英文System消息声明严格Search/Answer JSON协议；User消息由活动Trajectory确定性生成，只含Question、预算、历史Query和真实可见Evidence；不可引用`doc_id`不进入Prompt，句子显式标记`evidence_id=`并要求完整复制；不暴露Gold标签，终止轨迹不再渲染下一步 |
+| Qwen生成接口 | 固定Qwen2.5-3B-Instruct revision，BF16单设备离线加载；同一模型实例供多步复用，贪心生成且不修补原始输出；返回输入/生成Token计数，物理卡在进程启动时选择，类内只使用逻辑设备 |
+| 多步Agent Runner | 只接受干净初始Trajectory；每步执行Prompt→Generate→M3 Step→Append，Environment终止后不再生成；独立`max_steps`只作为Runner保护性截停并与Environment终止分开记录，Token按每轮完整Prompt与新增输出累计 |
+| Direct LLM Baseline | 生成路径只接收Question，固定`direct_qa_v1`要求输出最短答案；不使用Retriever、Context或Gold；只去除输出两端空白并复用HotpotQA答案标准化，不从解释中猜答案；逐样本记录固定配置、原始/规范化预测、Token和可追踪错误 |
+| Direct结果JSONL | 一行一条不含Gold的版本化预测；严格重建并交叉检查答案、规范化文本和Token冗余字段，文件内样本ID唯一且配置一致；同目录临时写入、`fsync`后原子替换，失败保留旧文件；读取流式返回并报告准确错误行号 |
+| Direct批量评估 | 生成输入只含`sample_id/question`，同一Generator按固定顺序复用；生成后Gold映射必须与结果ID集合完全一致，禁止按不受检验的位置静默错配；空输出按空预测得0分，统一汇总有效/错误数、Answer EM/F1/P/R和Token总量/均值 |
+| Direct Debug运行 | 第一版固定读取Split Manifest前N个ID而非Parquet行顺序；真实预测、逐样本指标和汇总分文件保存，Gold文本不复制到三类输出；输出记录Git/Data/Code/Runtime与文件哈希，dirty工作区结果只算开发诊断 |
+| Direct失败审计 | 只记录由Question、Prediction、Gold和Supporting Facts直接支持的行为诊断；Direct单独失败不能区分知识缺失与推理失败，需与相同样本Fixed RAG配对；官方指标不因主观别名判断而修改 |
+| 实验预检 | 昂贵GPU运行前先完成纯CPU/磁盘检查：验证配置、Manifest关联、原始Parquet大小/哈希、固定样本顺序和数据完整性；预检不创建输出目录、不加载模型，真实运行复用同一准备函数避免两套逻辑漂移 |
+| Direct生成上限 | 不对达到`max_new_tokens`的输出做启发式截取或答案修补；以`generated_token_count == config.max_new_tokens`派生`reached_generation_limit`，逐样本指标和批次Summary均记录，达到上限不自动算错误或确定截断，超过上限视为生成接口不一致 |
 | SFT | BF16 LoRA；显存紧张时使用 4-bit QLoRA |
 | RL | 先 Answer-only GRPO，再逐项加入 Evidence 和 Search Cost |
 | 基础 Reward | Answer + Evidence - Search Cost - Invalid Action |
 | 初始上下文 | 2K 起步，稳定后尝试 4K |
 | 初始搜索配置 | Top-K 3～5，Max Search Calls 3～4；最终值由实验决定 |
-| 双卡目标分工 | 一张卡训练 Policy，一张卡运行 rollout/vLLM |
+| GPU 使用策略 | 运行前检查实时占用并用 `CUDA_VISIBLE_DEVICES` 选择空闲物理卡；不设两张上限，四张均空闲时可全部使用；GRPO 可从 Policy/rollout 双卡分工起步，再按实测扩展 |
 | 核心展示 | Accuracy-Cost Curve、Budget Sweep、Reward Ablation、Failure Analysis |
 | 项目定位 | 研究型工程复现与扩展，不声称首次提出成本感知搜索 |
 | 协作方式 | 学习与交付并重；核心或高学习价值任务让用户参与编写，机械或低学习价值任务由 Codex 直接完成，完成后统一讲解和测试 |
@@ -121,13 +166,13 @@
 - 当前交互环境：Windows PowerShell；
 - GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0 环境与 Qwen Smoke Test 实现快照为 `7cee0e0`，M1.1 起步与占位结构清理快照为 `d78e71f`，均已发布到 `main`；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
-- 服务器 GPU：可见 4 张 NVIDIA GeForce RTX 4090（每张 24564 MiB），驱动 595.71.05；本项目仍严格按“最多使用两张 24GB 4090”的资源上限执行，不默认独占其他 GPU；
+- 服务器 GPU：可见 4 张 NVIDIA GeForce RTX 4090（每张 24564 MiB），驱动 595.71.05；不设最多两张的固定上限，每次运行前检查空闲显存、利用率和已有进程，可使用任意空闲卡，四张均空闲时可按任务需要全部使用；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
 - 服务器 Python/Conda：已创建 `/home/GaoLF/.conda/envs/budgetrag-rl`，其中 Python 3.11.15、pip 26.1.2、`torch 2.11.0+cu128`、`numpy 2.4.6`、`transformers 5.14.1`、`tokenizers 0.22.2`、`safetensors 0.8.0`、`accelerate 1.14.0`、`huggingface-hub 1.28.0`、`datasets 5.0.1` 和 `pyarrow 25.0.1`。非登录 Shell 仍可能解析到系统 Python，执行项目命令前必须显式激活环境或使用 `conda run -n budgetrag-rl`；
 - 服务器工具：Git 2.34.1、`tmux` 和 `screen` 可用；未发现 Slurm 命令；
 - 服务器网络：GitHub HTTPS 能返回状态，但完整请求在 10 秒检查窗口内超时；服务器直连 GitHub 的 SSH fetch 未正常返回，当前可通过本地 Git bundle 完成安全同步；
 - 本机可见 GPU：NVIDIA GeForce RTX 5060 Laptop GPU，8151 MiB，驱动 582.05；不作为正式训练资源；
-- 可用资源上限：最多两张 24GB RTX 4090；硬件已在服务器上验证，但共享规则、可用卡号和连续运行时长仍需确认；
+- GPU 选择方式：卡号不固定，通过 `nvidia-smi` 动态选择并用 `CUDA_VISIBLE_DEVICES` 显式映射；不得抢占已有任务，多卡运行需记录物理/逻辑卡号与实际 GPU 数量；
 - 本地 Windows 工作站的 Conda 24.5.0 可用，但本地没有名为本项目的 Conda 环境；当前 PowerShell 中 `python`/`py` 命令不可直接使用，正式验证继续在服务器环境运行；
 - `remote-ssh-servers/` 中的远程 SSH 辅助脚本已验证可用于状态检查、环境检查和项目同步；
 - 数据目录忽略规则已调整：未来 `data/manifests/` 中的真实 Manifest 可追踪，原始数据、处理数据和运行输出仍被忽略；空目录不再用 `.gitkeep` 纳入 Git；
@@ -135,21 +180,21 @@
 
 ## 6. 当前阻塞项
 
-没有M3.1层面的阻塞：Retriever已通过受控Distractor开发环境验收。服务器GPU共享规则仍需在接入模型前确认，但Action Schema、Parser和手工Agent Loop阶段不需要GPU。本次M2报告记录的服务器Git基线为`c94ef55`且`dirty=true`，同时保存了配置/代码哈希；它足以用于开发决策，但阶段提交后应在干净快照上重跑，才能作为发布级结果。
+M4.1和M4.2当前没有工程阻塞，可以继续开发Fixed RAG。用户已于2026-08-26明确授权把当前M3～M4.2阶段成果同步到GitHub；本次提交只形成代码与文档的干净阶段快照，不会把此前dirty工作区上运行的200条数字追溯性升级为正式结果。服务器GPU为共享资源，未来重跑仍需检查实时空闲显存。M2和Direct均需在干净快照上重跑，才能升级为发布级可追溯结果。
 
 ## 7. 下一项最小任务
 
-**M3.1：设计并实现严格Search/Answer Action Schema。**
+**M4.3：定义Fixed RAG最小Baseline的信息边界、固定检索流程、Prompt和结果Schema。**
 
-先明确Search和Answer两种JSON动作的必需字段、禁止字段、类型约束和错误类别；实现最小数据结构与序列化约定，但先不连接模型。下一子步再实现严格Parser，并用手工合法/非法JSON测试，确保格式错误不会让Agent Environment崩溃。
+Fixed RAG使用原问题固定执行一次BM25 Top-K，把返回的标题、稳定Evidence ID和原始句子作为Context交给同一Qwen，然后输出最短答案。下一步先只定义一条样本的输入/输出边界：生成阶段可以看到Question和Retriever Observation，但不能看到Gold Answer、Supporting Facts标签或候选池中未检索文档；同时记录检索次数、检索文档/Token、生成Token、模型/revision/Prompt和错误。先用Fake Retriever/Generator验证，再运行真实单样本。
 
 ## 8. 接下来三到五项任务
 
-1. M3.1：定义Search/Answer Action Schema及合法/非法人工样例；
-2. M3.2：实现严格Action Parser和错误分类单元测试；
-3. M3.3：实现预算、终止原因和Observation更新的手工Agent Loop；
-4. M3.4：实现Trajectory JSONL序列化、回放和Evidence追溯；
-5. M2阶段提交后，在服务器干净Git快照上重跑Retriever诊断，形成发布级可追溯结果。
+1. M4.3：定义并测试Fixed RAG单条生成、Prompt和结果Schema；
+2. M4.3：建立Fixed RAG批量评估与Debug运行入口；
+3. M4.4：实现Fixed 2-Step与Prompt/ReAct动态搜索Baseline；
+4. 用户以后授权时整理并发布M3/M4阶段快照；
+5. 在干净快照上重跑M2、Direct和Fixed RAG诊断，形成发布级可追溯结果。
 
 ## 9. 最近一次测试或实验结果
 
@@ -157,7 +202,7 @@
 - 本轮执行了仓库结构、Git 差异、服务器环境和三端同步检查；
 - 八份文档覆盖检查已通过修订：项目定义、主线决策和当前状态一致，执行门槛与验收信息已补入 `PROJECT.md`；
 - 已验证四份早期设计文档删除后均不存在，仓库根目录其他文件仍存在；
-- 早期目录骨架和忽略规则曾通过存在性检查；M1清理时尚未创建Retriever、Agent或训练代码，当前已按需创建Retriever模块，Agent和训练模块仍未开始；
+- 早期目录骨架和忽略规则曾通过存在性检查；M1清理当时尚未创建Retriever、Agent或训练代码，后续M2～M4已按需创建Retriever、Environment、Agent、Trajectory和Baseline模块，训练模块仍未开始；
 - 占位清理检查通过：仓库内 `.gitkeep` 数量为 0，计划删除的目录均在删除前确认只含占位文件；`src/budgetrag/datasets/` 不再被全局 `datasets/` 规则误忽略；
 - 服务器同步脚本的根目录锚定排除规则检查通过：根目录 `datasets/` 被排除，而未来源码目录 `src/budgetrag/datasets/` 可正常进入同步归档；重新同步后的服务器结构检查输出 `post_cleanup_structure_check=PASS`；
 - M0 实现提交 `7cee0e0` 已成功推送至 GitHub `main`；推送后本地 `main` 与 `origin/main` 核对一致，服务器项目文件也已通过受保护的增量同步更新；
@@ -213,9 +258,42 @@
 - 最终一次开发诊断的Search延迟P50/P90为0.038325/0.058333毫秒；候选池极小且计时会随运行波动，只能作为本机开发诊断，不能外推到FullWiki或生产延迟。
 - 47条Top-5 Miss中，45条只漏1篇Gold文档、2条漏2篇；漏检Gold文档排在第6～10名的次数分别为14/13/7/5/10。400次Gold标题定向Query的rank分布为Top-1 349条、Top-2 30条、Top-3 9条、Top-4 3条、Top-5 7条、Top-7和Top-9各1条。
 - 最终逐样本结果SHA256为`cc8d5e7a91f36db1323eb9fbd5843db5c898d3cded0ab54030736e940c9eb164`，Top-5 Miss文件SHA256为`0688299ab39656ee7a0f1d20322070ae78848c7a49b507c31fee5915dc668b59`；输出验证为200/47条且Manifest/代码/配置来源检查通过。
+- M3.1新增9项Action测试后，服务器完整测试由46项增至55项并全部通过；覆盖不可变动作、Query/Answer清理、空Evidence、未知Evidence职责边界、非法内部字段以及Search/Answer确定性JSON序列化，Python编译检查通过。
+- M3.2新增12项Parser测试后，服务器完整测试由55项增至67项并全部通过；覆盖合法Search/Answer、空/未知Evidence职责边界、非法JSON与Markdown包裹、重复字段、顶层类型、未知动作、缺失/多余字段、非法类型和空字段。首次服务器编译暴露一处测试JSON字符串换行未闭合，修正测试数据后Python编译和全量测试通过。
+- M3.3 Episode State新增8项测试后，服务器完整测试由67项增至75项并全部通过；覆盖初始/零预算状态、最后一次搜索后等待Answer、不可变快照、合法终答、未见/重复引用、非法预算计数、历史/步骤不一致和非Answer终态约束。
+- M3.3 Search Observation新增5项测试后，服务器完整测试由75项增至80项并全部通过；覆盖真实BM25结果转换、可见Evidence汇总、与原始嵌套字典隔离、不可变性、排名/文档唯一性、句子顺序和非有限分数边界。
+- M3.3合法Search状态转移新增5项测试后，服务器完整测试由80项增至85项并全部通过；覆盖真实BM25→Observation→新State、旧状态不变、多次Query历史、跨Observation Evidence合并去重、最后一次预算后等待Answer、零预算和终止后拒绝Search。
+- M3.3合法Answer状态转移新增4项测试后，服务器完整测试由85项增至89项并全部通过；覆盖零预算/空Evidence直接回答、引用按首次出现顺序去重、已见Evidence与搜索计数保持、未知Evidence专门错误、失败不修改旧State和终止后拒绝Answer。代码检查还发现并修正一项Search测试被误放入Answer测试类的问题。
+- M3.3统一Step入口新增6项测试后，服务器完整测试由89项增至95项并全部通过；真实人工JSON完成Search→Observation→Answer两步闭环，同时覆盖零预算直接Answer、非法JSON、未知Evidence、超预算Search和终止后错误调用；三类Agent错误均转成稳定结果而未中断测试进程。
+- M3.4 Trajectory Schema新增5项测试后，服务器完整测试由95项增至100项并全部通过；覆盖完整Search/Answer轨迹、Evidence ID到原始句子追溯、稳定JSON、JSON数据往返、不可变追加、跨Episode步骤、终止后追加和非法元数据。
+- M3.4严格Payload反序列化新增5项测试后，服务器完整测试由100项增至105项并全部通过；覆盖完整对象往返、未知版本、额外字段、原始文本与Action不一致、步骤/最终State篡改及重复Evidence ID，Python编译检查同时通过。
+- M3.4 JSONL原子读写新增5项测试后，服务器完整测试由105项增至110项并全部通过；覆盖成功/错误终态多轨迹往返、中途迭代失败时保留旧文件并清理临时文件、非Trajectory输入、空行、损坏/重复字段JSON、未知Schema版本和准确错误行号，Python编译检查同时通过。
+- M4.1 Agent Prompt新增5项测试后，服务器完整测试由110项增至115项并全部通过；覆盖初始/搜索后消息、严格动作协议、预算与历史、可见Evidence字段、确定性、零预算回答规则和终止后拒绝继续渲染，Python编译检查同时通过。
+- 固定revision Qwen2.5 Tokenizer离线验收通过：真实HotpotQA样本的初始Agent消息为256个Token，执行一次Top-1 Search并加入三条可见句子后为465个Token。首次统计误用`len(BatchEncoding)`得到键数量2，经检查返回类型和`input_ids`后修正；本轮未加载模型权重到GPU，也未生成Action。
+- M4.1 Qwen生成接口新增3项测试后，服务器完整测试由115项增至118项并全部通过；假Tokenizer/模型验证Chat Template、只切新增Token、特殊Token解码、Token成本、确定性生成参数、消息/长度错误，以及固定revision、BF16和单逻辑设备加载参数，Python编译检查同时通过。
+- 真实Qwen单Action Smoke Test通过：物理GPU 0映射为逻辑`cuda:0`，固定模型加载约3.799秒，256个输入Token生成16个新Token，原始输出为合法Search Action `{"action":"search","query":"Scott Derrickson nationality Ed Wood nationality"}`；生成约0.958秒，进程内峰值显存约5.785 GiB。该结果只证明生成接口和动作格式可用，不是数据集级Baseline指标。
+- M4.1单步闭环脚本编译和CLI检查通过；服务器缺少未声明的`pytest`依赖，因此按项目现有入口运行`unittest`，118项测试全部通过。
+- 真实模型单步闭环通过：物理GPU 0当时空闲约21.7 GiB并映射为逻辑`cuda:0`；固定Debug样本问题为`Who is the actor in "Rings", "Roseanne", and "The Big Bang Theory"?`，264个输入Token生成22个新Token，模型原样输出合法Search Action `{"action":"search","query":"an actor in Rings, Roseanne, and The Big Bang Theory"}`。M3执行后BM25 Top-1返回`Johnny Galecki`及3条可见句子，搜索次数由0变1、剩余预算由3变2、Trajectory追加1步且保持活动状态。该结果只证明单步集成链路可用，不是答案准确率或Baseline指标。
+- M4.1多步Runner新增5项测试：Fake Generator完成Search→Observation→Answer并验证第二轮Prompt确实含首轮Query、Evidence ID和句子原文；同时覆盖非法Action立即终止、零预算继续Search、`max_steps`保护性截停、非初始Trajectory和非法配置。新增测试与全量123项`unittest`全部通过，Python编译检查通过；本轮未调用GPU或真实模型。
+- M4.1真实多步脚本编译、CLI和全量123项测试通过。物理GPU 0当时空闲约22.1 GiB；同一固定样本第1步264个输入Token生成22个Token并检索`Johnny Galecki`的3条句子，第2步563个输入Token生成37个Token，答案文本为`Johnny Galecki`，但Evidence数组错误使用文档ID`hpqa:v1:ad86c12601abd6413fbb`而非句子ID，M3返回`unknown_evidence`并以`INVALID_ACTION`终止。全轨迹2步、1次Search、剩余预算2，累计输入827、生成59、总计886 Token；这是链路成功但行为失败的真实开发样例，不是正确Answer Baseline结果。
+- Prompt歧义修复后，Prompt/Runner定向10项测试和全量123项测试全部通过。相同模型revision、贪心解码、样本、Retriever与预算的真实复测中，第1步294个输入Token生成22个Token并检索同一`Johnny Galecki`文档；第2步581个输入Token生成67个Token，输出答案`Johnny Galecki`并引用已见的`:sent:1`和`:sent:2`，M3以`ANSWERED`正常终止。累计输入875、生成89、总计964 Token，比修复前增加78 Token；当前只验证引用合法性，尚未对该答案和证据计算HotpotQA EM/F1。
+- M4.2 Direct LLM新增5项Fake Generator测试并全部通过：覆盖Question-only消息边界、原始输出保留与仅两端去空白、HotpotQA标准化复用、空输出错误、配置/Token/Payload及非法输入；Python编译和全量128项`unittest`通过。本轮未调用GPU或真实模型，当前没有Direct效果指标。
+- M4.2真实Direct Smoke Test脚本编译、CLI和全量128项测试通过。物理GPU 0当时空闲约22.1 GiB；固定Debug第一条Question-only输入使用`direct_qa_v1`，63个输入Token生成4个Token，原始/预测答案均为`Johnny Galecki`，总Token 67。生成结束后连接Gold`Johnny Galecki`，单样本Answer EM=1、F1/Precision/Recall=1.0。该真实结果仅证明单条链路正确，不能外推为Direct平均准确率，也不能与Agent单条结果形成总体优劣结论。
+- M4.2 Direct JSONL新增6项测试并全部通过：覆盖成功/空输出混合往返、中途迭代失败保留旧文件并清理临时文件、空行/损坏JSON/重复键准确行号、Token冗余字段篡改、重复`sample_id`、混合配置、空输入和错误类型；Python编译和全量134项`unittest`通过。本轮未调用GPU或生成新效果指标。
+- M4.2 Direct批量核心新增5项Fake Generator测试并全部通过：覆盖同一Generator固定顺序复用、Question逐条隔离、成功/空输出混合、Gold按ID严格连接、EM/F1和Token聚合、无Gold汇总Payload，以及空/重复/错误输入和缺失/多余/空Gold；Python编译和全量139项`unittest`通过。本轮未调用GPU或生成新效果指标。
+- M4.2真实Debug批量入口新增2项无GPU端到端测试：临时Parquet故意打乱行顺序后仍按Split Manifest固定顺序输出，同一Generator工厂只调用一次，Gold文本不进入预测/指标/汇总，并在模型加载前拒绝与实际贪心实现不符的采样配置；Python编译、CLI和全量141项`unittest`通过。
+- 真实前10条Direct开发诊断在物理GPU 2上完全离线运行，进程只见1张逻辑`cuda:0`；10条均为有效非空输出，Answer EM=0.10、F1=0.23、Precision=0.25、Recall=0.216667，输入/生成/总Token为649/50/699，平均每题69.9。预测和指标文件各10行，严格JSONL回读、样本顺序、输出哈希及当前脚本哈希全部验证通过；预测SHA256为`6bb425dfff4e83d89164351d5e83bb84be3cc384b819759cd98263f5b46b0c1e`，指标SHA256为`2fd124c79abb1b61b952ab24669464de27967387067895e7228c73adf476d7f0`。该运行Git Commit为`c94ef55`但dirty，只是小样本开发诊断。
+- 前10条人工快速核对首先发现1条指标解释边界：模型输出`Doug Liman`，Gold为`Douglas Eric "Doug`，得到EM=0、F1=0.4；该发现及其余9条随后均已纳入完整行为审计，后续Failure Analysis仍须区分真正事实错误与别名/标注形式不一致。
+- 前10条完整行为审计已写入`reports/failure_cases/direct_debug_first10_v1_audit.md`：1条官方指标严格正确，1条语义正确但Gold文本形式异常，其余8条为明确最终答案错误；失败按候选筛选、人物属性、目标作品、同名实体、文档标题、节目人物交集、共演关系和专辑归属分类。工程检查全部满足并给出扩展200条的`Conditional GO`；由于只有10条且Git dirty，发布与简历使用仍为`NO-GO`。
+- M4.2预检重构新增1项测试并把实验入口测试增至3项、全量测试增至142项且全部通过；测试确认预检恢复固定ID顺序、校验Parquet来源且不创建输出目录，原有Fake Generator批量运行和错误配置前置拒绝行为保持不变。
+- 隐藏全部GPU执行真实`direct_debug_200_v1`预检通过：确认Debug样本数200，首尾ID为`5a712aae5542994082a3e610`/`5ae7ead355429952e35ea9e1`，Train文件数2，模型/revision/Prompt/max_new_tokens为固定值；配置、Raw Manifest和Split Manifest SHA256分别为`3e348cd4e2dfb4b7296a4a7ea19a1b014aa85ecd78631b563a6d62001a834784`、`00a64d51313e0d5221d823c4b4640f3ad269d536fd58aaf88d1ef3c09894c8cd`和`eaf4174ca0e10475236f31520a80fe720da8faced333c294b7d961bd41147229`。预检前后输出目录均不存在，本轮未加载Qwen或产生200条效果指标。
+- 完整200条Direct开发诊断在物理GPU 3上运行通过：200条预测和指标严格回读、固定顺序、输出哈希、配置哈希及6个代码文件哈希全部一致；42条EM正确，23条部分F1，135条F1为0。生成Token min/P50/P90/max为2/4/7/64，总Token为51/68/89/148；仅样本`5ae2703e554299495565da71`达到64 Token上限并输出不完整解释文本，Gold为`Christmas Dove`，EM/F1为0。
+- 200条分组诊断：bridge 157条，EM/F1为0.114650/0.171929；comparison 43条，为0.558140/0.619380。16条yes/no类答案EM/F1均为0.625，184条文本答案为0.173913/0.237099；comparison中的27条文本答案仍有EM/F1 0.518519/0.616049，因此题型差异不能完全由yes/no解释。easy/medium/hard的EM分别为0.18/0.237705/0.142857，固定开发集不均衡，不能据此声称难度表现单调。
+- 200条输出SHA256：predictions=`5d8349e183b5a1ff7704abddd962e05b82271348f6ed65cbb5db368b5f93772d`，answer_metrics=`5d87b07e2e390f036dbd595bae971ce0bc83ad54d1f566f5754359f32df9133e`，summary=`a1ca98a322bfa016fb04511a196104ae10c1d09f77bdeea4e9043939a7933088`，run.log=`c1e44b3d19d5f5e74500984990b8c175d29dc9c62ccff7781a85ddc62bf13c55`。运行Commit为`c94ef55`但dirty，数字不得用于简历。
+- Direct生成上限诊断新增2项测试并扩展既有实验测试：覆盖达到上限但答案仍正确、超过上限拒绝、批次计数、逐样本布尔字段及Summary字段；Direct相关21项和全量144项`unittest`全部通过。新代码隐藏GPU只读回放旧200条JSONL，得到`reached_generation_limit_count=1`，EM=0.21、F1=0.268130952381，与原开发诊断一致，输出文件未被改写。
 - 缓存核对显示用户级 Datasets 目录原有约 4.3 GiB 其他 JSON 缓存；本次 HotpotQA Hub 缓存仅约 36 KiB 元数据，未下载约 342.60 MiB 的完整 Distractor Parquet；
 - `AGENTS.md`、`PROJECT.md`、`PROGRESS.md` 和 `README.md` 的学习型协作原则已完成一致性检查；
-- 当前已有经过人工样例验证的 Answer/Evidence 指标函数，但尚未运行模型或 Retriever 的数据集级评估，因此不存在可报告的 Answer、Evidence、Retrieval 或训练结果；
+- 当前已有经过人工样例验证的Answer/Evidence指标、200条Retriever开发诊断和200条Direct开发诊断；尚无干净快照上的Direct、Fixed RAG、Agent、SFT或GRPO正式结果，因此没有可用于简历的最终指标；
 - 当前不存在任何 SFT/GRPO Checkpoint。
 
 ## 10. 重要文件与运行命令
@@ -248,9 +326,48 @@
 - `tests/test_bm25.py`：Tokenizer、TF/IDF/长度归一化行为、确定排序、Top-K与非法参数测试。
 - `src/budgetrag/evaluation/retrieval_metrics.py`：单样本Document Recall、Gold Evidence Coverage和全Gold覆盖诊断。
 - `tests/test_retrieval_metrics.py`：Retriever指标完全/部分/零覆盖、严格句号、去重和空Gold测试。
+- `src/budgetrag/environment/actions.py`：不可变Search/Answer内部动作、字段基础约束和确定性JSON序列化。
+- `tests/test_actions.py`：动作不可变性、空Evidence、Parser/Environment职责边界、非法值和序列化测试。
+- `src/budgetrag/environment/action_parser.py`：严格JSON解码、精确字段校验、稳定错误分类和可信动作转换。
+- `tests/test_action_parser.py`：合法动作与各类非法模型文本的Parser边界测试。
+- `src/budgetrag/environment/episode.py`：不可变Episode State、剩余搜索预算、已见Evidence和终止原因约束。
+- `tests/test_episode.py`：预算边界、状态一致性、引用合法性和终止状态测试。
+- `src/budgetrag/environment/observation.py`：把BM25结果转换成无标签泄漏的不可变Search Observation。
+- `tests/test_observation.py`：真实BM25转换、Evidence可见集合、深复制隔离和Observation一致性测试。
+- `src/budgetrag/environment/transitions.py`：合法Search的BM25调用、Observation构造，以及合法Answer的Evidence验证和原子状态转移。
+- `tests/test_transitions.py`：Search/Answer成功路径、状态不可变、Evidence合并/引用去重及预算/终止前置条件测试。
+- `src/budgetrag/environment/loop.py`：原始模型文本到Parser、Search/Answer转移和错误终态的统一单步入口。
+- `tests/test_loop.py`：完整手工Agent Loop及Parser失败、伪造Evidence、超预算和零预算行为测试。
+- `src/budgetrag/agents/prompting.py`：把活动Trajectory确定性渲染为Qwen Agent的System/User消息，声明动作协议并展示预算、历史和可见Evidence。
+- `tests/test_agent_prompting.py`：Agent Prompt初始/搜索后状态、信息边界、确定性、零预算及终止轨迹测试。
+- `src/budgetrag/agents/qwen.py`：固定revision Qwen的单设备加载、Chat Template、确定性生成、新Token切片和Token成本结果。
+- `tests/test_qwen_generator.py`：生成接口切片/计数、参数校验，以及固定模型加载参数的无GPU单元测试。
+- `src/budgetrag/agents/runner.py`：模型与Environment的多步交互循环、双重停止机制和逐步Token成本汇总。
+- `tests/test_agent_runner.py`：Fake Generator下的多步Prompt反馈、终止条件、步骤上限、Token累计和输入边界测试。
+- `src/budgetrag/baselines/direct.py`：Question-only Direct Prompt、固定配置、逐样本预测Schema、空输出错误和单条生成入口。
+- `tests/test_direct_baseline.py`：Direct输入边界、无启发式答案修补、标准化、Token/配置Payload和错误测试。
+- `src/budgetrag/baselines/direct_jsonl.py`：Direct预测Payload严格恢复、配置/样本一致性、原子JSONL写入和带行号流式读取。
+- `tests/test_direct_baseline_jsonl.py`：正常/错误结果往返、原子失败安全、损坏/篡改输入、重复样本、混合配置和类型边界测试。
+- `src/budgetrag/baselines/direct_batch.py`：Question-only批量输入、同一Generator顺序生成、Gold后连接逐样本指标及批次Answer/Token汇总。
+- `tests/test_direct_baseline_batch.py`：模型实例复用、固定顺序、Gold ID连接、空输出计分、指标/Token汇总和输入边界测试。
+- `configs/evaluation/direct_debug_first10_v1.json`：固定Debug前10条、Qwen revision、Prompt、贪心生成长度和输出目录的真实Direct开发诊断配置。
+- `configs/evaluation/direct_debug_200_v1.json`：固定完整200条Debug、Qwen revision、Prompt、贪心生成长度和独立输出目录的Direct配置。
+- `scripts/run_direct_debug_baseline.py`：无GPU预检，以及一次加载Qwen、按固定ID顺序批量生成、生成后连接Gold并保存预测/指标/来源/汇总的统一实验入口。
+- `tests/test_run_direct_debug_baseline.py`：临时Parquet上的预检无写入、顺序、单实例复用、Gold隔离和配置失败前置测试。
+- `reports/failure_cases/direct_debug_first10_v1_audit.md`：前10条Prediction/Gold/Supporting Facts逐样本行为诊断、指标解释边界及完整200条Go/No-Go结论。
+- `reports/tables/direct_debug_200_v1_development.md`：完整200条Direct开发诊断的总体/分组指标、Token分布、输出哈希、生成上限案例和解释边界。
+- `scripts/smoke_test_direct_baseline.py`：固定Debug单样本的真实Question-only生成与生成后Gold Answer EM/F1验收入口。
+- `scripts/smoke_test_agent_step.py`：用一条固定Debug样本验收真实Qwen、M3 Environment和Trajectory的一步或多步连接；默认`max_steps=1`保留单步入口，显式增大后逐步输出动作、检索、预算、停止原因和Token，不读取Gold Answer或Supporting Facts。
+- `src/budgetrag/trajectories/schema.py`：连续Trajectory验证、版本化Payload和确定性JSON序列化。
+- `src/budgetrag/trajectories/serialization.py`：从不可信Payload严格重建Trajectory及嵌套领域对象，并执行跨字段一致性检查。
+- `src/budgetrag/trajectories/jsonl.py`：Trajectory的同目录临时文件原子写入、严格逐行流式读取和带行号错误报告。
+- `tests/test_trajectory_jsonl.py`：JSONL正常往返、错误输入和写入中断安全性测试。
+- `tests/test_trajectory.py`：完整轨迹、Evidence原文追溯、连续性、不可变追加和稳定JSON测试。
 - `configs/retriever/bm25_debug_original_question_v1.json`：固定原问题Query、K=1～5、BM25参数、Oracle诊断和输出目录。
 - `scripts/evaluate_debug_retriever.py`：生成逐样本完整排名、K前缀指标、Miss文件、延迟、Oracle Gold标题诊断和可追溯汇总。
 - 服务器 `outputs/retrieval/bm25_debug_original_question_v1/`：`summary.json`、`per_sample.jsonl`和`misses_at_5.jsonl`；属于Git忽略的开发输出。
+- 服务器 `outputs/baselines/direct_debug_first10_v1/`：`predictions.jsonl`、`answer_metrics.jsonl`和`summary.json`；属于Git忽略的10条开发诊断输出。
+- 服务器 `outputs/baselines/direct_debug_200_v1/`：`predictions.jsonl`、`answer_metrics.jsonl`、`summary.json`和`run.log`；属于Git忽略的完整200条dirty工作区开发输出。
 
 当前可用的只读检查命令：
 
@@ -287,6 +404,48 @@ python scripts/check_environment.py
 CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 python scripts/smoke_test_qwen.py
 ```
 
+当前真实模型单步Agent闭环命令（物理卡号应在运行前根据实际空闲情况选择）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 PYTHONPATH=src python scripts/smoke_test_agent_step.py --top-k 1 --max-search-calls 3 --max-steps 1 --max-new-tokens 128
+```
+
+当前真实模型多步Agent闭环命令（物理卡号应在运行前根据实际空闲情况选择）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 PYTHONPATH=src python scripts/smoke_test_agent_step.py --top-k 1 --max-search-calls 3 --max-steps 4 --max-new-tokens 128
+```
+
+当前真实Direct LLM单样本命令（物理卡号应在运行前根据实际空闲情况选择）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 PYTHONPATH=src python scripts/smoke_test_direct_baseline.py --max-new-tokens 64
+```
+
+当前固定Debug前10条Direct开发诊断命令（物理卡号应在运行前根据实际空闲情况选择）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/run_direct_debug_baseline.py
+```
+
+当前完整200条Direct无GPU预检命令：
+
+```bash
+CUDA_VISIBLE_DEVICES= python scripts/run_direct_debug_baseline.py --config configs/evaluation/direct_debug_200_v1.json --validate-only
+```
+
+干净阶段快照形成后的完整200条Direct命令（物理卡号必须按实时空闲情况选择）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/run_direct_debug_baseline.py --config configs/evaluation/direct_debug_200_v1.json
+```
+
+当前完整单元测试命令：
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -q
+```
+
 当前 HotpotQA 流式样本检查命令：
 
 ```bash
@@ -305,11 +464,10 @@ python -m pip check
 PYTHONPATH=src python scripts/build_debug_corpus.py
 ```
 
-数据、Baseline、SFT 和 GRPO 命令尚未创建，不能提前填写伪命令。
+批量模型Baseline、SFT和GRPO命令尚未创建，不能提前填写伪命令；上面的Direct和Agent命令都只是单样本工程Smoke Test。
 
 ## 11. 需要后续确认的问题
 
-- 最多两张 4090 的具体可用卡号、共享/独占规则和允许的连续运行时间；
 - 是否为服务器配置 GitHub SSH 凭据，还是继续使用本地 push 加 Git bundle 的同步方式；
 - 后续数据集仓库能否复用 `hf-mirror.com`，或是否需要单独下载链接与本地上传；
 - FullWiki 语料与索引的数据盘位置和容量；

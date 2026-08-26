@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0～M2开发环境已完成，准备进入M3 Agent Loop。**
+🚧 **开发中：M0～M3已完成，M4无训练Baseline正在实现。**
 
-目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标，以及按题BM25搜索和200条Debug Retriever开发诊断；Agent、SFT、GRPO和正式FullWiki实验尚未开始。当前开发报告明确记录dirty Git状态和局限，不作为正式发布指标或简历数字。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25与200条Debug Retriever开发诊断，以及严格Search/Answer协议、Environment、Trajectory和真实Qwen多步Agent工程Smoke Test。M4中的Direct LLM Baseline已完成单条/批量生成、严格结果序列化、Gold后连接评估、失败审计和200条Debug开发诊断；Fixed RAG与ReAct尚未实现。SFT、GRPO和正式FullWiki实验尚未开始。当前开发结果明确记录运行时dirty Git状态和局限，不作为正式实验指标或简历数字。
 
 ## 要解决的问题
 
@@ -59,7 +59,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - Git、Linux、CUDA；
 - W&B、MLflow 或本地结构化日志，待环境阶段确认。
 
-目标训练资源上限为两张 24GB RTX 4090。模型推理环境已通过服务器 Smoke Test，正式训练配置将在后续 SFT/GRPO Smoke Test 后锁定。
+服务器可见四张 24GB RTX 4090。项目不设最多两张的固定上限：每次任务运行前检查实时占用，可按需要使用任意空闲卡，四张均空闲时可以全部使用；不会抢占已有任务。多卡不会自动合并显存，正式的 SFT/GRPO 并行策略仍将在对应 Smoke Test 后根据实测锁定。
 
 ## 学习与实现方式
 
@@ -72,8 +72,8 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M0 | 服务器、Git、Python/GPU 环境与仓库骨架 | 已完成 |
 | M1 | HotpotQA、答案/证据指标与测试 | 已完成 |
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
-| M3 | Agent Loop 与 Trajectory | 未开始 |
-| M4 | Direct / Fixed RAG / ReAct Baseline | 未开始 |
+| M3 | Agent Loop 与 Trajectory | 已完成 |
+| M4 | Direct / Fixed RAG / ReAct Baseline | 进行中 |
 | M5 | SFT 数据与 LoRA SFT | 未开始 |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
@@ -91,7 +91,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 
 ## 实验结果
 
-正式FullWiki、模型Baseline、SFT和GRPO实验尚未开始。M2已生成可复现的200条Debug Retriever开发诊断，但该运行明确记录了dirty Git状态，只用于阶段验收和设计决策；阶段提交后将在干净快照上重跑，再决定是否把指标写入公开结果或简历。仓库不会填写预测数据或虚假提升幅度。
+正式FullWiki、SFT和GRPO实验尚未开始。M2已生成200条Debug Retriever开发诊断，M4.1已通过单样本Agent工程Smoke Test，M4.2也已完成200条Direct开发诊断；这些运行发生在dirty工作区，只用于阶段验收、故障分析和设计决策，不代表正式效果。形成干净阶段快照后仍需重跑，再决定是否把可追溯指标写入公开结果或简历。仓库不会填写虚假提升幅度。
 
 ## 项目定位
 
