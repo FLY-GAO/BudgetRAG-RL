@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-28（Asia/Shanghai）
-> **当前里程碑：** M4无训练Baseline开发诊断链路已闭合；准备阶段快照与干净Commit重跑
+> **当前里程碑：** M4无训练Baseline阶段快照已发布；准备安全对齐服务器Git状态并进行干净Commit重跑
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。该报告仍是dirty工作区上的开发诊断，不是FullWiki或正式发布实验。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的开发诊断链路已闭合：Direct EM/F1为0.21/0.268131、0次搜索、14,473 Token；Fixed RAG为0.58/0.655965、200次搜索、159,697 Token；Fixed 2-Step为0.635/0.708683、400次搜索、430,124 Token；ReAct为0.285/0.404673、518次搜索、1,501,050 Token，156条有效回答和44条失败。ReAct的Retrieval Evidence Coverage为0.936667，但174条完整召回Gold Evidence中仍有119条Answer EM错误，且109条重复Query、171条出现重复文档，说明未经训练的动态策略尚不会稳定停止、回答和引用。200条严格回读、Gold后重算、四Baseline配对、哈希与GPU记录均通过。所有数字仍来自dirty工作区Debug开发诊断，不是正式或简历结果；下一步需要阶段快照和干净Commit重跑。SFT和GRPO尚未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。该报告仍是dirty工作区上的开发诊断，不是FullWiki或正式发布实验。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的开发诊断链路已闭合：Direct EM/F1为0.21/0.268131、0次搜索、14,473 Token；Fixed RAG为0.58/0.655965、200次搜索、159,697 Token；Fixed 2-Step为0.635/0.708683、400次搜索、430,124 Token；ReAct为0.285/0.404673、518次搜索、1,501,050 Token，156条有效回答和44条失败。ReAct的Retrieval Evidence Coverage为0.936667，但174条完整召回Gold Evidence中仍有119条Answer EM错误，且109条重复Query、171条出现重复文档，说明未经训练的动态策略尚不会稳定停止、回答和引用。200条严格回读、Gold后重算、四Baseline配对、哈希与GPU记录均通过。M4实现已通过提交`0097a96`发布到GitHub；现有数字仍来自提交前dirty工作区的Debug开发诊断，不是正式或简历结果。下一步需先安全对齐服务器Git状态，再从干净Commit重跑。SFT和GRPO尚未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -135,6 +135,7 @@
 - 完成M4.5真实前10条开发诊断与严格审计：物理GPU 0映射为逻辑`cuda:0`，10条中7条有效回答、3条因预算耗尽后仍请求Search而终止；Answer EM/F1为0.20/0.34，平均Search Calls为2.6，总Token为75,262。10次重复Query和70个重复文档位置表明Prompt ReAct并不会自然形成低成本策略；8/10条完整召回Gold Evidence但仅2条EM正确、Citation Evidence EM为0，进一步区分了Retriever覆盖、Reader作答、证据引用和停止决策。严格回读、Gold后重算、文件哈希、运行时GPU与标签隔离检查全部通过，逐轨迹审计已归档；该结果为dirty工作区开发诊断，不用于简历。
 - 完成M4.5完整200条配置和无GPU预检：新增`react_debug_200_v1`配置，与前10条配置归一化比较后仅`run_name`、`sample_count=200`和独立`output_dir`不同，模型/revision、Prompt、BM25 Top-5、3次Search预算、4步上限和单步128生成Token均保持一致。服务器隐藏全部GPU后按固定Split顺序遍历200题，候选文档数3～10，完成200个BM25索引和200个无Evidence初始Prompt；首尾ID、配置与数据/语料哈希全部固定，`retriever_called/gold_loaded/model_loaded/output_written`均为False，预检前后目标输出目录均不存在。
 - 完成M4.5真实200条开发诊断、严格核验和四Baseline分析：物理GPU 3映射为逻辑`cuda:0`，156/200条有效，39条超预算Search、4条非法JSON、1条未知Evidence；Answer EM/F1为0.285/0.404673，Mean Document Recall/Evidence Coverage为0.935/0.936667，Citation Evidence EM/F1为0.06/0.393833。共518次Search、129次重复Query、1,357个重复文档位置和1,501,050 Token。174条完整覆盖Gold Evidence但仅55条Answer EM正确；44条失败中33条已经完整覆盖。全部预测严格恢复、Gold后独立重算、文件哈希、标签隔离与前10条确定性复现均通过。相对Fixed RAG，ReAct只纠正6条却破坏65条且成本更高；当前Prompt ReAct不在开发集Accuracy-Cost前沿。M4开发诊断链路至此闭合，但运行仍为dirty状态。
+- 完成M4阶段提交边界审计与发布：确认43个文件均属于M4实现、测试、配置、报告和状态文档，不包含数据集、模型、Checkpoint或`outputs/`实验产物；私钥/Token模式扫描和暂存区空白检查通过。提交`0097a96`（`feat: complete M4 retrieval baselines`）已推送至GitHub `main`，推送后本地HEAD、`origin/main`和GitHub远端分支一致。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -223,7 +224,7 @@
 
 - 当前工作区：`D:\Codex\BudgetRAG-RL`；
 - 当前交互环境：Windows PowerShell；
-- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0 环境与 Qwen Smoke Test 实现快照为 `7cee0e0`，M1.1 起步与占位结构清理快照为 `d78e71f`，均已发布到 `main`；
+- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0环境与Qwen Smoke Test实现快照为`7cee0e0`，M1.1起步与占位结构清理快照为`d78e71f`，M4无训练Baseline阶段快照为`0097a96`，均已发布到`main`；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
 - 服务器 GPU：可见 4 张 NVIDIA GeForce RTX 4090（每张 24564 MiB），驱动 595.71.05；不设最多两张的固定上限，每次运行前检查空闲显存、利用率和已有进程，可使用任意空闲卡，四张均空闲时可按任务需要全部使用；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
@@ -239,18 +240,18 @@
 
 ## 6. 当前阻塞项
 
-M4开发实现当前没有工程阻塞。M3～M4.2阶段成果已同步到GitHub `main`；当前Fixed RAG、Fixed 2-Step和ReAct代码及开发结果来自尚未发布的dirty工作区，不能作为正式或简历结果。服务器GPU为共享资源，曾实际出现“检查后空闲卡被其他进程抢占并OOM”的竞争，后续运行仍需重新检查实时显存且不得干预他人进程。M2与各Baseline均需在干净快照上重跑，才能升级为发布级可追溯结果。当前工作区已经形成一个有意义的M4阶段提交边界；创建发布提交并同步GitHub仍需用户明确授权。
+M4开发实现当前没有工程阻塞，阶段快照`0097a96`已发布到GitHub `main`，但现有Retriever与Baseline数字仍来自提交前的dirty工作区，不能作为正式或简历结果。服务器项目文件已经同步，但服务器Git元数据仍停留在旧提交`c94ef55`且工作区显示大量改动；在不删除数据、输出、模型缓存或其他服务器文件的前提下，需要先安全对齐到GitHub阶段快照，才能进行干净Commit重跑。服务器GPU为共享资源，曾实际出现“检查后空闲卡被其他进程抢占并OOM”的竞争，后续运行仍需重新检查实时显存且不得干预他人进程。
 
 ## 7. 下一项最小任务
 
-**M4阶段快照：审查当前改动边界，并在用户授权后提交和同步GitHub。**
+**安全对齐服务器Git状态，并从已发布的M4干净Commit完成无GPU预检与全量测试。**
 
-下一步先检查当前全部tracked/untracked改动是否都属于M4、文档是否一致、测试是否完整、忽略目录是否没有误纳入大文件，并形成明确提交清单。由于阶段提交和`git push`需要用户授权，得到确认后才能创建M4快照并同步GitHub；随后在该干净Commit上重跑关键Retriever与四Baseline，形成可追溯发布级结果。
+下一步先核对服务器项目路径、旧Git状态和受保护目录，采用可回退的方法让服务器源码与GitHub `main`阶段快照一致，同时保留`data/`、`outputs/`、模型缓存和其他未纳入Git的实验资产。对齐后隐藏GPU运行完整测试和各实验预检，确认服务器确实从干净Commit工作，再重跑关键Retriever与四个Baseline，形成可追溯发布级结果。
 
 ## 8. 接下来三到五项任务
 
-1. 审查M4改动边界，并在用户授权后创建阶段Commit、同步GitHub；
-2. 在干净Commit上重跑M2与四Baseline，形成发布级可追溯结果；
+1. 安全对齐服务器Git状态到已发布的M4快照，并运行无GPU全量测试和实验预检；
+2. 在干净Commit上重跑M2与四个Baseline，形成发布级可追溯结果；
 3. 固化M4验收和公开Baseline总结；
 4. M5先设计和验收最小SFT轨迹构造，不直接生成大规模训练数据。
 
