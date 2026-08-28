@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "run_name": "fixed_2step_debug_200_clean_v1",
+  "status": "development_diagnostic",
+  "dataset": {
+    "raw_manifest": "data/manifests/hotpotqa_distractor_1908d6af.json",
+    "split_manifest": "data/manifests/hotpotqa_distractor_splits_v1.json",
+    "corpus_manifest": "data/manifests/hotpotqa_debug_corpus_v1.json",
+    "split": "debug",
+    "selection": "first_n",
+    "sample_count": 200
+  },
+  "retriever": {
+    "name": "bm25",
+    "first_query_strategy": "original_question",
+    "second_query_strategy": "model_generated",
+    "top_k": 5,
+    "fixed_search_calls": 2
+  },
+  "model": {
+    "model_id": "Qwen/Qwen2.5-3B-Instruct",
+    "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "query_prompt_version": "fixed_2step_query_v3",
+    "answer_prompt_version": "fixed_2step_qa_v1"
+  },
+  "generation": {
+    "query_max_new_tokens": 64,
+    "answer_max_new_tokens": 64,
+    "do_sample": false
+  },
+  "output_dir": "outputs/baselines/fixed_2step_debug_200_clean_v1"
+}
