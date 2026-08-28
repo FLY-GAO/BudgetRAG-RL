@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-28（Asia/Shanghai）
-> **当前里程碑：** M4干净Commit运行环境已验收；准备从M2开始非覆盖式重跑
+> **当前里程碑：** M2 Retriever干净重跑已完成；准备非覆盖式重跑Direct Baseline
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。该报告仍是dirty工作区上的开发诊断，不是FullWiki或正式发布实验。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的开发诊断链路已闭合：Direct EM/F1为0.21/0.268131、0次搜索、14,473 Token；Fixed RAG为0.58/0.655965、200次搜索、159,697 Token；Fixed 2-Step为0.635/0.708683、400次搜索、430,124 Token；ReAct为0.285/0.404673、518次搜索、1,501,050 Token，156条有效回答和44条失败。ReAct的Retrieval Evidence Coverage为0.936667，但174条完整召回Gold Evidence中仍有119条Answer EM错误，且109条重复Query、171条出现重复文档，说明未经训练的动态策略尚不会稳定停止、回答和引用。200条严格回读、Gold后重算、四Baseline配对、哈希与GPU记录均通过。M4实现已通过提交`0097a96`发布到GitHub，状态文档提交为`984cbf9`；服务器已安全对齐到`984cbf9`，隐藏GPU全量246项测试及四个200条配置预检均通过。现有数字仍来自提交前dirty工作区的Debug开发诊断，不是正式或简历结果；下一步从M2开始使用独立输出目录非覆盖式重跑。SFT和GRPO尚未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的dirty开发诊断链路已闭合：Direct EM/F1为0.21/0.268131、0次搜索、14,473 Token；Fixed RAG为0.58/0.655965、200次搜索、159,697 Token；Fixed 2-Step为0.635/0.708683、400次搜索、430,124 Token；ReAct为0.285/0.404673、518次搜索、1,501,050 Token，156条有效回答和44条失败。四个Baseline尚需从干净Commit使用独立目录重跑，现有数字不能作为正式或简历结果。SFT和GRPO尚未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -137,14 +137,15 @@
 - 完成M4.5真实200条开发诊断、严格核验和四Baseline分析：物理GPU 3映射为逻辑`cuda:0`，156/200条有效，39条超预算Search、4条非法JSON、1条未知Evidence；Answer EM/F1为0.285/0.404673，Mean Document Recall/Evidence Coverage为0.935/0.936667，Citation Evidence EM/F1为0.06/0.393833。共518次Search、129次重复Query、1,357个重复文档位置和1,501,050 Token。174条完整覆盖Gold Evidence但仅55条Answer EM正确；44条失败中33条已经完整覆盖。全部预测严格恢复、Gold后独立重算、文件哈希、标签隔离与前10条确定性复现均通过。相对Fixed RAG，ReAct只纠正6条却破坏65条且成本更高；当前Prompt ReAct不在开发集Accuracy-Cost前沿。M4开发诊断链路至此闭合，但运行仍为dirty状态。
 - 完成M4阶段提交边界审计与发布：确认43个文件均属于M4实现、测试、配置、报告和状态文档，不包含数据集、模型、Checkpoint或`outputs/`实验产物；私钥/Token模式扫描和暂存区空白检查通过。提交`0097a96`（`feat: complete M4 retrieval baselines`）已推送至GitHub `main`，推送后本地HEAD、`origin/main`和GitHub远端分支一致。
 - 完成服务器M4干净Commit对齐与运行验收：使用完整Git bundle导入`984cbf9`，确认服务器旧提交`c94ef55`是其祖先后，只执行带备份分支和stash的fast-forward；未使用`git reset --hard`。备份分支为`backup/pre-m4-align-20260828-c94ef55`，stash对象为`3dcc53d`。对齐后服务器`main`、`origin/main`均为`984cbf9`且工作区干净；`data/raw/`、`data/processed/`、`outputs/`的文件数、大小及五份关键Summary哈希保持不变。隐藏GPU运行246项测试全部通过，并依次完成Direct、Fixed RAG、Fixed 2-Step、ReAct四个完整200条配置预检。
+- 完成M2 Retriever干净Commit非覆盖式重跑：新增与原算法配置仅运行名/输出目录不同的`bm25_debug_original_question_clean_v1`，在服务器干净提交`591d420`、隐藏GPU条件下运行固定200条。K=1～5的Document Recall、Evidence Coverage和全Gold覆盖率均与早期运行一致，Top-5为0.8775/0.874167/0.765；47条Miss、全候选Upper Bound 1.0和Oracle标题Query Top-1/3/5成功率0.8725/0.97/0.995均复现。排除耗时后的确定性摘要仍为`525e8e19edc154642acccad254c1c8cf1c97c488f9ff85fe94972ee50b27e9b0`，严格审计通过且旧输出哈希未变。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
 
 ## 3. 尚未完成事项
 
-- M2阶段提交后的干净Git快照重跑与发布级结果固化；
-- M2 Retriever以及Direct、Fixed RAG、Fixed 2-Step、ReAct尚需在干净阶段快照上重跑，当前开发数字不能直接发布或写入简历；
+- M2干净重跑配置与报告尚未形成下一次GitHub阶段发布；
+- Direct、Fixed RAG、Fixed 2-Step、ReAct尚需在干净阶段快照上非覆盖式重跑，当前开发数字不能直接发布或写入简历；
 - SFT 数据、LoRA SFT、GRPO、Reward Sweep；
 - Budget 实验、消融、失败分析、Demo 和最终简历结果。
 
@@ -241,23 +242,24 @@
 
 ## 6. 当前阻塞项
 
-M4开发实现与服务器干净Commit环境当前没有工程阻塞。现有Retriever及四个Baseline结果目录保存的是提交前dirty工作区开发诊断，不能覆盖，也不能作为正式或简历结果；干净重跑必须使用新的运行名和独立输出目录，并把配置、日志、结果与Commit绑定。服务器GPU为共享资源，曾实际出现“检查后空闲卡被其他进程抢占并OOM”的竞争，后续GPU运行仍需重新检查实时显存且不得干预他人进程。
+M2干净重跑当前没有工程阻塞且已完成。现有四个Baseline结果目录保存的是提交前dirty工作区开发诊断，不能覆盖，也不能作为正式或简历结果；后续重跑必须使用新的运行名和独立输出目录，并把配置、日志、结果与Commit绑定。服务器GPU为共享资源，曾实际出现“检查后空闲卡被其他进程抢占并OOM”的竞争，后续GPU运行仍需重新检查实时显存且不得干预他人进程。
 
 ## 7. 下一项最小任务
 
-**从干净Commit非覆盖式重跑M2 BM25 Retriever，并固化可追溯结果。**
+**从干净Commit非覆盖式重跑200条Direct LLM Baseline，并严格核验输出。**
 
-下一步为M2干净重跑建立新的运行名和输出目录，避免覆盖`outputs/retrieval/bm25_debug_original_question_v1/`中的dirty开发诊断；随后在服务器`984cbf9`干净工作区运行固定200条BM25评价，严格核对Commit、配置/数据/代码哈希、逐样本输出和确定性摘要。该步骤不使用GPU，也不改变Retriever算法。
+下一步新增只改变运行名和输出目录的Direct干净重跑配置，在新干净Commit上先执行无GPU预检，再按实时`nvidia-smi`选择空闲物理GPU运行固定200条。运行后严格核对Commit/dirty状态、配置/数据/代码哈希、固定样本顺序、200条预测与指标、Summary派生值、Token、旧输出保护和运行日志；不改变Direct Prompt、模型revision或解码参数。
 
 ## 8. 接下来三到五项任务
 
-1. 在独立输出目录非覆盖式重跑M2 BM25 Retriever并核验结果；
-2. 在干净Commit上依次重跑Direct、Fixed RAG、Fixed 2-Step和ReAct；
+1. 在独立输出目录非覆盖式重跑Direct并核验结果；
+2. 依次非覆盖式重跑Fixed RAG、Fixed 2-Step和ReAct；
 3. 固化M4验收和公开Baseline总结；
 4. M5先设计和验收最小SFT轨迹构造，不直接生成大规模训练数据。
 
 ## 9. 最近一次测试或实验结果
 
+- M2 Retriever已在服务器干净提交`591d420`完成非覆盖式重跑并通过严格审计：200条逐样本结果、47条Top-5 Miss、Summary自记录哈希、Commit和`dirty=false`均一致；K=1～5全部质量指标、Oracle统计和确定性摘要与早期运行完全相同。新`per_sample.jsonl`、`misses_at_5.jsonl`和`summary.json` SHA256分别为`c6abe6508f156e55639a46e31ddca6fc8882d7c4f2777d081dfb75317174d7c3`、`18e1e7ec20dfff3713d6a0db5ba871f30a37f4f4604b9828b125468444becbd2`和`7a18bfdbd5cd3a205b1d535bb4f7b2526a9e267962d42f00999b010ed28f2c99`。Search延迟P50/P90为0.041515/0.077686毫秒，仅作本机诊断。
 - 服务器已从`c94ef55`安全fast-forward到`984cbf9`：对齐前建立备份分支并stash全部未提交源码，对齐后`main`与服务器`origin/main`一致且工作区干净。受保护资产核对仍为`data/raw` 12个文件、`data/processed` 1个文件、`outputs` 34个文件；五份Retriever/Baseline Summary SHA256与对齐前完全一致。
 - 在服务器`984cbf9`隐藏全部GPU运行完整`unittest`共246项，全部通过，用时0.429秒。随后四个200条配置预检全部通过：Direct固定读取200条样本；Fixed RAG完成200次BM25预览；Fixed 2-Step完成200次首轮BM25及200个Query Prompt；ReAct完成200个BM25索引及200个初始Prompt。四者首尾样本ID、模型revision、Raw/Split/Corpus哈希均与既有固定值一致，预检未加载模型，Fixed 2-Step/ReAct明确未读Gold或写输出。
 - ReAct 200条报告、README和进度文档同步服务器后，服务器确认实验`summary.json`仍存在且输出未被同步覆盖；隐藏全部GPU执行完整`unittest`共246项，全部通过，用时0.473秒。
@@ -512,8 +514,11 @@ M4开发实现与服务器干净Commit环境当前没有工程阻塞。现有Ret
 - `tests/test_trajectory_jsonl.py`：JSONL正常往返、错误输入和写入中断安全性测试。
 - `tests/test_trajectory.py`：完整轨迹、Evidence原文追溯、连续性、不可变追加和稳定JSON测试。
 - `configs/retriever/bm25_debug_original_question_v1.json`：固定原问题Query、K=1～5、BM25参数、Oracle诊断和输出目录。
+- `configs/retriever/bm25_debug_original_question_clean_v1.json`：与M2原配置算法字段一致、使用独立运行名和输出目录的干净重跑配置。
+- `reports/tables/bm25_debug_original_question_clean_v1.md`：M2干净重跑的固定条件、质量指标、确定性、输出哈希和适用边界报告。
 - `scripts/evaluate_debug_retriever.py`：生成逐样本完整排名、K前缀指标、Miss文件、延迟、Oracle Gold标题诊断和可追溯汇总。
 - 服务器 `outputs/retrieval/bm25_debug_original_question_v1/`：`summary.json`、`per_sample.jsonl`和`misses_at_5.jsonl`；属于Git忽略的开发输出。
+- 服务器 `outputs/retrieval/bm25_debug_original_question_clean_v1/`：干净提交`591d420`产生的非覆盖式M2重跑输出，含200条逐样本结果、47条Top-5 Miss和可追溯Summary。
 - 服务器 `outputs/baselines/direct_debug_first10_v1/`：`predictions.jsonl`、`answer_metrics.jsonl`和`summary.json`；属于Git忽略的10条开发诊断输出。
 - 服务器 `outputs/baselines/direct_debug_200_v1/`：`predictions.jsonl`、`answer_metrics.jsonl`、`summary.json`和`run.log`；属于Git忽略的完整200条dirty工作区开发输出。
 
