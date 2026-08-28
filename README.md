@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0～M3已完成，M4无训练Baseline开发诊断已完成，等待干净快照重跑。**
+🚧 **开发中：M0～M4已完成，当前准备进入M5的SFT数据设计。**
 
-目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25与200条Debug Retriever开发诊断，以及严格Search/Answer协议、Environment、Trajectory和真实Qwen多步Agent工程Smoke Test。M4中的Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct均已完成单条/批量核心、严格结果序列化、Gold后连接评估、200条Debug开发诊断及Accuracy-Cost配对分析；ReAct进一步记录动态Action/Search、停止与格式错误、Evidence引用、重复行为和多轮Token成本。M4开发诊断链路已经闭合，但尚需在干净Git快照上重跑后才能形成发布级结果。SFT、GRPO和正式FullWiki实验尚未开始。当前开发结果明确记录运行时dirty Git状态和局限，不作为正式实验指标或简历数字。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。当前结果仍只用于开发诊断，不是官方Test、FullWiki或最终简历指标；SFT和GRPO尚未开始。
 
 ## 要解决的问题
 
@@ -54,8 +54,8 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - Hugging Face Transformers、Datasets、PEFT、TRL；
 - Qwen2.5-3B-Instruct；
 - LoRA/QLoRA、GRPO；
-- HotpotQA、Pyserini/BM25；
-- pytest；
+- HotpotQA、当前纯Python BM25（FullWiki阶段再评估Pyserini）；
+- Python `unittest`；
 - Git、Linux、CUDA；
 - W&B、MLflow 或本地结构化日志，待环境阶段确认。
 
@@ -73,8 +73,8 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M1 | HotpotQA、答案/证据指标与测试 | 已完成 |
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 已完成 |
-| M4 | Direct / Fixed RAG / ReAct Baseline | 开发诊断完成，发布级重跑待完成 |
-| M5 | SFT 数据与 LoRA SFT | 未开始 |
+| M4 | Direct / Fixed RAG / Fixed 2-Step / ReAct Baseline | 已完成（Debug阶段验收） |
+| M5 | SFT 数据与 LoRA SFT | 准备开始 |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
 | M8 | Budget Sweep 与显式预算 | 未开始 |
@@ -86,12 +86,22 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - [AGENTS.md](AGENTS.md)：面向 Codex 新会话的项目级协作规则；
 - [PROJECT.md](PROJECT.md)：完整项目定义、技术设计、范围、评价与相关工作；
 - [PROGRESS.md](PROGRESS.md)：当前实际进度、环境、阻塞项和下一步。
+- [M4 Baseline总体验收](reports/tables/m4_debug_baseline_acceptance_v1.md)：四种无训练方法的Accuracy-Cost对比与进入SFT的依据。
 
 早期设计文档中的稳定内容已经合并到 `PROJECT.md` 和 `PROGRESS.md`。
 
 ## 实验结果
 
-正式FullWiki、SFT和GRPO实验尚未开始。M2已生成200条Debug Retriever开发诊断，M4已完成200条Direct、Fixed RAG、Fixed 2-Step和Prompt/ReAct开发诊断、严格回读及Accuracy-Cost配对统计。这些运行发生在dirty工作区，只用于阶段验收、故障分析和设计决策，不代表正式效果。形成干净阶段快照后仍需重跑，再决定是否把可追溯指标写入公开结果或简历。仓库不会填写虚假提升幅度。
+以下结果来自固定HotpotQA Distractor Debug 200条，四种方法均已从干净提交非覆盖式重跑并严格审计，只用于阶段验收和设计决策：
+
+| 方法 | Answer EM | Answer F1 | Search Calls | Total Tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | 0.210000 | 0.268131 | 0 | 14,473 |
+| Fixed RAG | 0.580000 | 0.655965 | 200 | 159,697 |
+| Fixed 2-Step | 0.635000 | 0.708683 | 400 | 430,124 |
+| ReAct | 0.285000 | 0.404673 | 518 | 1,501,050 |
+
+当前Prompt/ReAct比固定检索更贵且准确率更低，暴露了停止、Query改写和证据使用问题，也构成M5进行LoRA SFT的直接动机。正式Internal Validation、项目Test、FullWiki、SFT和GRPO结果均尚未产生；这些Debug数字不能作为最终性能或简历数字。
 
 ## 项目定位
 
