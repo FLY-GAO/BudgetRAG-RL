@@ -187,6 +187,12 @@ Smoke Test：200～500 条
 
 这些规模是上限式计划，是否扩大必须由数据质量、训练耗时和前一阶段结果决定。SFT 验收目标是 Validation Action 合法率约 98% 或以上、空 Query/未知动作显著减少、完整 Agent Loop 可运行、证据引用比 Prompt Agent 更稳定。
 
+### SFT v1监督单元与信息边界
+
+第一版在磁盘中保存一条完整、合法、可回放的Canonical Trajectory，并在训练加载时把每个决策位置展开为独立的“当前Trajectory前缀 → 下一个Action”样本。输入消息必须复用推理时的`render_agent_messages`，目标文本必须复用严格Action Serializer；只对目标Assistant Action及结束Token计算Loss，System、Question、预算、历史Query和Observation Token全部Mask为`-100`。这样一条`Search→Search→Answer`轨迹产生三个监督样本，同时避免训练和推理协议漂移。
+
+Gold Answer和Supporting Facts只允许用于离线轨迹构造、过滤、最终Answer标签及Evidence校验，不能进入System/User输入。目标Search Query中的关键实体必须来源于Question或此前可见Observation，不能把尚未暴露的Gold标题直接复制为Query。当前200条Debug不进入正式SFT训练；训练轨迹来自独立Train ID，Internal Validation不参与参数更新，项目Test不用于构造轨迹或选择配置。第一轮上下文上限为2K Token，超长样本先过滤统计，不做可能删除目标Action或被引Evidence的静默截断。具体Schema与合成示例见`reports/sft/sft_trajectory_schema_v1.md`。
+
 ## 10. Reward 设计
 
 第一版复合奖励：

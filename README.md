@@ -74,7 +74,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 已完成 |
 | M4 | Direct / Fixed RAG / Fixed 2-Step / ReAct Baseline | 已完成（Debug阶段验收） |
-| M5 | SFT 数据与 LoRA SFT | 准备开始 |
+| M5 | SFT 数据与 LoRA SFT | 进行中：轨迹Schema已设计 |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
 | M8 | Budget Sweep 与显式预算 | 未开始 |
@@ -87,6 +87,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - [PROJECT.md](PROJECT.md)：完整项目定义、技术设计、范围、评价与相关工作；
 - [PROGRESS.md](PROGRESS.md)：当前实际进度、环境、阻塞项和下一步。
 - [M4 Baseline总体验收](reports/tables/m4_debug_baseline_acceptance_v1.md)：四种无训练方法的Accuracy-Cost对比与进入SFT的依据。
+- [SFT轨迹Schema v1](reports/sft/sft_trajectory_schema_v1.md)：训练样本、Loss Mask、Gold信息与数据Split边界。
 
 早期设计文档中的稳定内容已经合并到 `PROJECT.md` 和 `PROGRESS.md`。
 

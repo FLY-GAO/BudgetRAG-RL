@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-29（Asia/Shanghai）
-> **当前里程碑：** M4总体验收已通过；准备M5.1最小SFT轨迹Schema设计
+> **当前里程碑：** M5.1 SFT轨迹Schema与信息边界已确定；准备设计启发式轨迹构造规则
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4的Direct、Fixed RAG、Fixed 2-Step和ReAct已分别在干净提交`673fe94`、`a56e4b5`、`ee815db`和`664a25b`完成固定200条非覆盖式重跑与严格审计，EM/F1依次为0.21/0.268131、0.58/0.655965、0.635/0.708683和0.285/0.404673，对应Search Calls为0/200/400/518、总Token为14,473/159,697/430,124/1,501,050。四者新旧预测均逐字一致。M4总体验收已通过：工程链路、统一评价、可追溯输出和失败分类满足门槛；ReAct行为效果不合格但构成M5的明确训练目标。SFT和GRPO尚未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4的Direct、Fixed RAG、Fixed 2-Step和ReAct已分别在干净提交`673fe94`、`a56e4b5`、`ee815db`和`664a25b`完成固定200条非覆盖式重跑与严格审计，EM/F1依次为0.21/0.268131、0.58/0.655965、0.635/0.708683和0.285/0.404673，对应Search Calls为0/200/400/518、总Token为14,473/159,697/430,124/1,501,050。四者新旧预测均逐字一致。M4总体验收已通过。M5.1已确定“完整Canonical Trajectory落盘、按决策位置展开监督样本、仅Assistant Action Token计算Loss”的SFT v1 Schema，并固定Gold与数据Split边界；尚未实现构造代码、生成SFT数据或启动LoRA训练，GRPO也未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -143,6 +143,7 @@
 - 完成Fixed RAG干净配置、无GPU预检、非覆盖式重跑与严格审计：新增`fixed_rag_debug_200_clean_v1`，归一化后与原配置仅运行名/输出目录不同；服务器干净提交`a56e4b5`的200题BM25预检和真实运行均通过。物理GPU 1映射为逻辑`cuda:0`，200/200条有效、0错误，Answer EM/F1/P/R为0.58/0.655965/0.656480/0.679917，Document Recall/Evidence Coverage为0.8775/0.874167，153条完整覆盖全部Gold Evidence；200次Search，Retrieved/Input/Generated/Total Token为142,552/158,662/1,035/159,697。严格对象回读、原问题Query/一次Search约束、Gold重算、Summary派生、配置/数据/代码/Commit/GPU记录、文件哈希和旧输出保护全部通过；新旧预测与指标文件均逐字一致。
 - 完成Fixed 2-Step干净配置、无GPU预检、非覆盖式重跑与严格审计：新增`fixed_2step_debug_200_clean_v1`，归一化后与原配置仅运行名/输出目录不同；服务器干净提交`ee815db`的200题第一次BM25/第二Query Prompt预检和真实运行均通过。物理GPU 1映射为逻辑`cuda:0`，200/200条有效且全部完成第二次Search，Answer EM/F1/P/R为0.635/0.708683/0.717563/0.724417，Document Recall/Evidence Coverage为0.9625/0.96，185条完整覆盖全部Gold Evidence；400次Search、635个重复文档位置，Query/Answer阶段Token分别为204,894/225,230，总Token 430,124。严格对象回读、两阶段Query/Search约束、Gold重算、Summary派生、配置/数据/代码/Commit/GPU记录、跨Baseline配对、文件哈希和旧输出保护全部通过；新旧预测与指标文件均逐字一致。
 - 完成ReAct干净配置、无GPU预检、非覆盖式重跑与严格审计：新增`react_debug_200_clean_v1`，归一化后与原配置仅运行名/输出目录不同；服务器干净提交`664a25b`的200题BM25索引/初始Prompt预检和动态Rollout均通过。物理GPU 0映射为逻辑`cuda:0`，156/200条有效，错误为39条`search_budget_exceeded`、4条`invalid_json`和1条`unknown_evidence`；Answer EM/F1为0.285/0.404673，Retrieval Evidence Coverage为0.936667，Citation Evidence EM/F1为0.06/0.393833。共718个Action、518次Search、129次重复Query、1,357个重复文档位置和1,501,050 Token。严格Trajectory/Generation回读、Action/Search上限、Gold重算、Summary派生、行为/错误、配置/数据/代码/Commit/GPU记录、四Baseline配对、文件哈希和旧输出保护全部通过；新旧预测与指标文件均逐字一致。
+- 完成M5.1 SFT轨迹与监督样本Schema设计：磁盘只保存带来源的完整合法Trajectory，训练时按每个决策位置确定性展开“Trajectory前缀→下一Action”；输入复用现有Prompt Renderer，目标复用Action Serializer，只对Assistant Action与EOS计算Loss。Gold仅允许离线构造/过滤及最终标签使用，隐藏Gold标题不得直接注入Query；当前200条Debug不进入正式训练，Train/Internal Validation/项目Test边界固定，2K超长样本先过滤而不静默截断。本步只形成设计文档，未创建代码、数据、依赖或Checkpoint。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -251,19 +252,20 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**设计M5.1最小SFT轨迹的输入/输出Schema和信息边界。**
+**设计并用一条真实Train样本人工验收`heuristic_gold_v1`轨迹构造规则。**
 
-下一步先定义一条SFT训练样本究竟包含哪些消息、哪些位置参与Loss、如何表示Search→Observation→Answer，以及Gold Answer/Supporting Facts只能在哪个离线构造阶段出现。先用一至两条人工样例验收Schema，不生成大规模数据、不启动LoRA训练，也不让项目Test信息进入训练样本。
+下一步不写批量代码，先从85,247条Train候选中选择一条不属于Debug/Internal Validation的真实样本，手工走完Question→Query→BM25 Observation→桥接Query→Observation→Answer，并逐项证明每个Query实体来自Question或已见Observation、每个Evidence ID真实可见、最终答案/引用通过Gold后检查。只有规则能在真实数据上成立后，才实现一个最小构造函数。
 
 ## 8. 接下来三到五项任务
 
-1. 设计最小SFT轨迹的输入/输出Schema，并明确Gold、Retriever和模型数据之间的边界；
-2. 设计启发式SFT轨迹的构造与过滤规则，先用人工样例验收；
-3. 实现一个核心Schema或构造函数并添加严格单元测试；
+1. 设计启发式SFT轨迹的构造与过滤规则，并用一条真实Train样例人工验收；
+2. 实现Canonical SFT包装Schema或单步展开函数中的一个最小核心，并添加严格单元测试；
+3. 实现另一个核心并验证完整轨迹可确定性展开、回放和计算Loss Mask；
 4. 只在Schema与过滤规则稳定后生成第一批200～500条Smoke Test轨迹，不直接生成大规模训练数据。
 
 ## 9. 最近一次测试或实验结果
 
+- M5.1设计检查完成：SFT v1复用M3 `Trajectory`、M4 `render_agent_messages`和`serialize_action`，没有创建平行Action/Prompt协议；明确一条`Search→Search→Answer`轨迹展开为三个Decision Example，System/User Token全部Mask为`-100`，只监督目标Action和EOS。合成两跳示例验证第二跳实体必须先出现在可见Observation中；完整设计位于`reports/sft/sft_trajectory_schema_v1.md`。本步没有运行模型、生成真实SFT样本或产生训练指标。
 - M4总体验收完成：统一汇总四个干净Baseline的Answer、Retrieval/Citation Evidence、Search Calls、Token、有效率、行为错误和逐样本配对。当前Accuracy-Cost非支配点为Direct、Fixed RAG和Fixed 2-Step；ReAct同时被Fixed RAG和Fixed 2-Step支配，但其44条行为失败均被Parser/Environment按设计捕获并保留在200条分母中，因此结论为“Agent工程链路PASS、Prompt Policy行为不合格、允许进入M5针对性SFT”。报告位于`reports/tables/m4_debug_baseline_acceptance_v1.md`；结果仍只限固定Debug集。
 - ReAct干净重跑在服务器提交`664a25b`、物理GPU 0/逻辑`cuda:0`完成并通过严格审计：156/200条有效，错误为39条`search_budget_exceeded`、4条`invalid_json`和1条`unknown_evidence`；Answer EM/F1/P/R为0.285/0.404673/0.381149/0.555333，Document Recall/Evidence Coverage为0.935/0.936667，174条完整覆盖Gold Evidence，Citation Evidence EM/F1为0.06/0.393833。共718个Action、518次Search、129次重复Query、1,357个重复文档位置，Input/Generated/Total Token为1,480,384/20,666/1,501,050。`predictions.jsonl`、`answer_retrieval_evidence_metrics.jsonl`、`summary.json`和`run.log` SHA256为`78677adeb27972b7071ea363ec57265f773dd0f06510b62398e679c1c2d79c93`、`23d1634f22829c9d97c35ee0428b785ed76fdad8e46480f7d93e1cc9ecb982c1`、`0f9beab2dc7df2d60fa22eeab142d16a7671217612f3415bf2e94a12792dcdee`和`cac69b0f9d1f1f3cbf6d6f43747507714c3ee58da30ead4adeb925cfb121d352`；新旧预测/指标逐字一致。相对Direct、Fixed RAG、Fixed 2-Step的EM配对分别为15/27/42/116、51/65/6/78和52/75/5/68。
 - ReAct干净重跑审计后在服务器提交`664a25b`隐藏全部GPU运行完整`unittest`共246项，全部通过，用时0.502秒；测试只使用自动清理的临时目录，仓库仍保持干净。
@@ -475,6 +477,7 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `reports/tables/react_debug_200_v1_development.md`：ReAct 200条完整性、动态行为、Retriever/Answer/Citation分层诊断，以及四Baseline Accuracy-Cost配对分析。
 - `reports/tables/react_debug_200_clean_v1.md`：ReAct干净重跑的定义、动态行为、Answer/Retrieval/Citation Evidence、四Baseline Accuracy-Cost对比、GPU映射、输出哈希和严格审计报告。
 - `reports/tables/m4_debug_baseline_acceptance_v1.md`：M4四个干净Baseline的统一结果表、Accuracy-Cost前沿、证据分层、逐样本配对、验收清单和进入M5的Go结论。
+- `reports/sft/sft_trajectory_schema_v1.md`：M5.1 Canonical Trajectory、单步Decision Example、Loss Mask、Gold/Split边界、过滤条件和合成两跳示例设计。
 - `scripts/run_react_debug_baseline.py`：ReAct配置/Manifest/无Gold输入准备、逐题预检、单Generator动态批量、Gold后连接评价和目录级事务输出的统一入口。
 - `tests/test_react_baseline.py`：ReAct立即Answer、搜索后Answer、重复搜索、非法动作、预算耗尽和公平配置边界的Fake测试。
 - `tests/test_react_jsonl.py`：ReAct成功/失败/超预算结果恢复往返、schema/类型/Evidence ID/终止原因/冗余字段篡改，以及原子失败安全、损坏行、重复样本和混合配置测试。
