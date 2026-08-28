@@ -227,6 +227,16 @@ lambda_search ∈ {0, 0.01, 0.03, 0.05, 0.08}
 
 所有方法必须共享同一基础模型、语料、Retriever、Top-K、最大搜索次数、上下文限制、评估集、解码设置和随机种子。
 
+### Fixed 2-Step RAG v1 协议
+
+B2 用于区分“固定增加一次检索是否自然有效”和“Agent 是否真正学会了按需搜索”。第一步始终用原问题检索；模型只能根据原问题与第一次 Observation 生成严格的第二个 Search JSON，不能在这一阶段提前 Answer。第二步 Query 不使用 Gold 标题、Gold Answer 或 Supporting Facts，也不由程序根据 Gold 构造。
+
+合法的第二步 Query 会无条件执行，因此与原问题重复的 Query 仍产生真实的第二次搜索成本，并作为 Duplicate Query 单独记录；系统不静默改写或回退。非法 JSON、Answer 动作等模型行为错误不做启发式修复，并记录实际已经发生的搜索次数。两次 Observation 都原样保存；最终回答上下文按搜索顺序合并，并用稳定 `doc_id` 去除重复文档，不把两个不同 Query 下不可直接比较的 BM25 分数混合重排。
+
+第二次 Query Prompt 当前固定为 `fixed_2step_query_v3`。真实3B模型在包含带引号标题的问题上曾两次生成未转义引号的非法JSON，因此Prompt要求Query使用无引号的普通检索关键词，并提供严格JSON正例；这与BM25将标点视为Token边界的规则一致。Parser仍不修补非法输出，早期失败结果继续保留用于格式错误统计和Prompt版本对照。
+
+成本统计覆盖两次 Retriever 调用、第二步 Query 生成和最终答案生成的实际输入/输出 Token。第一次检索上下文先被 Query 生成调用读取，之后又进入最终回答上下文时，两次读取都属于真实模型计算成本，不能只计算一次。
+
 ## 12. 评价与实验设计
 
 ### 指标

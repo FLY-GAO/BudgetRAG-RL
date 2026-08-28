@@ -179,3 +179,19 @@ class QwenGenerator:
             input_token_count=input_token_count,
             generated_token_count=new_token_ids.shape[-1],
         )
+
+    def count_text_tokens(self, text: str) -> int:
+        """使用当前模型的Tokenizer统计一段普通文本的Token数量。
+
+        这里关闭BOS/EOS等特殊Token，只统计文本自身。Fixed RAG用它计算实际
+        放进Prompt的Retrieved Context成本，避免把BM25词数误当成模型Token。
+        """
+        if not isinstance(text, str):
+            raise TypeError("text must be a string.")
+        token_ids = self.tokenizer.encode(text, add_special_tokens=False)
+        if not isinstance(token_ids, list) or any(
+            isinstance(token_id, bool) or not isinstance(token_id, int)
+            for token_id in token_ids
+        ):
+            raise TypeError("tokenizer.encode must return a list of integer IDs.")
+        return len(token_ids)

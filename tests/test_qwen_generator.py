@@ -48,6 +48,11 @@ class FakeTokenizer:
         self.skip_special_tokens = skip_special_tokens
         return '  {"action":"search","query":"Ed Wood"}\n'
 
+    def encode(self, text, *, add_special_tokens):
+        self.encoded_text = text
+        self.encode_add_special_tokens = add_special_tokens
+        return [31, 32, 33, 34]
+
 
 class FakeModel:
     def __init__(self) -> None:
@@ -110,6 +115,15 @@ class QwenGeneratorTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "must be positive"):
             self.generator.generate(self.messages, max_new_tokens=0)
+
+    def test_counts_plain_text_tokens_without_special_tokens(self) -> None:
+        count = self.generator.count_text_tokens("retrieved context")
+
+        self.assertEqual(count, 4)
+        self.assertEqual(self.tokenizer.encoded_text, "retrieved context")
+        self.assertFalse(self.tokenizer.encode_add_special_tokens)
+        with self.assertRaisesRegex(TypeError, "text must be a string"):
+            self.generator.count_text_tokens(123)  # type: ignore[arg-type]
 
     def test_from_pretrained_uses_fixed_revision_and_single_device_map(self) -> None:
         tokenizer = FakeTokenizer()

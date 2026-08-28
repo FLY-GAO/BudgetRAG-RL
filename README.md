@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0～M3已完成，M4无训练Baseline正在实现。**
+🚧 **开发中：M0～M3已完成，M4无训练Baseline开发诊断已完成，等待干净快照重跑。**
 
-目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25与200条Debug Retriever开发诊断，以及严格Search/Answer协议、Environment、Trajectory和真实Qwen多步Agent工程Smoke Test。M4中的Direct LLM Baseline已完成单条/批量生成、严格结果序列化、Gold后连接评估、失败审计和200条Debug开发诊断；Fixed RAG与ReAct尚未实现。SFT、GRPO和正式FullWiki实验尚未开始。当前开发结果明确记录运行时dirty Git状态和局限，不作为正式实验指标或简历数字。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25与200条Debug Retriever开发诊断，以及严格Search/Answer协议、Environment、Trajectory和真实Qwen多步Agent工程Smoke Test。M4中的Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct均已完成单条/批量核心、严格结果序列化、Gold后连接评估、200条Debug开发诊断及Accuracy-Cost配对分析；ReAct进一步记录动态Action/Search、停止与格式错误、Evidence引用、重复行为和多轮Token成本。M4开发诊断链路已经闭合，但尚需在干净Git快照上重跑后才能形成发布级结果。SFT、GRPO和正式FullWiki实验尚未开始。当前开发结果明确记录运行时dirty Git状态和局限，不作为正式实验指标或简历数字。
 
 ## 要解决的问题
 
@@ -73,7 +73,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M1 | HotpotQA、答案/证据指标与测试 | 已完成 |
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 已完成 |
-| M4 | Direct / Fixed RAG / ReAct Baseline | 进行中 |
+| M4 | Direct / Fixed RAG / ReAct Baseline | 开发诊断完成，发布级重跑待完成 |
 | M5 | SFT 数据与 LoRA SFT | 未开始 |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
@@ -91,7 +91,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 
 ## 实验结果
 
-正式FullWiki、SFT和GRPO实验尚未开始。M2已生成200条Debug Retriever开发诊断，M4.1已通过单样本Agent工程Smoke Test，M4.2也已完成200条Direct开发诊断；这些运行发生在dirty工作区，只用于阶段验收、故障分析和设计决策，不代表正式效果。形成干净阶段快照后仍需重跑，再决定是否把可追溯指标写入公开结果或简历。仓库不会填写虚假提升幅度。
+正式FullWiki、SFT和GRPO实验尚未开始。M2已生成200条Debug Retriever开发诊断，M4已完成200条Direct、Fixed RAG、Fixed 2-Step和Prompt/ReAct开发诊断、严格回读及Accuracy-Cost配对统计。这些运行发生在dirty工作区，只用于阶段验收、故障分析和设计决策，不代表正式效果。形成干净阶段快照后仍需重跑，再决定是否把可追溯指标写入公开结果或简历。仓库不会填写虚假提升幅度。
 
 ## 项目定位
 
