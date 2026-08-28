@@ -236,4 +236,4 @@ Step 2的Query可以被监督，是因为`Alice`已经出现在Observation 1；�
 - Debug、Train、Internal Validation和项目Test职责分离；
 - 超长样本、失败轨迹和无法从可见状态推导的Query有明确处理规则。
 
-下一步只设计并人工验收`heuristic_gold_v1`如何从一条真实Train样本构造正确的Search→Observation→Answer轨迹。构造规则稳定前不实现批量生成、不安装SFT训练依赖，也不启动LoRA训练。
+真实Train样本`5ab381b155429969a97a816b`已经通过两次Search、提前停止、Answer/Evidence满分和严格Trajectory回放验收，详见`reports/sft/heuristic_gold_v1_real_sample_audit.md`。该结果只验证一条人工轨迹的规则可行性，尚未证明自动构造器能够覆盖其他样本。下一步实现最小Canonical SFT包装Schema；构造规则稳定前不实现批量生成、不安装SFT训练依赖，也不启动LoRA训练。
