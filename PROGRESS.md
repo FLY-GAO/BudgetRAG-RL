@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-28（Asia/Shanghai）
-> **当前里程碑：** Direct干净重跑配置与预检已完成；等待空闲GPU执行200条生成
+> **当前里程碑：** Direct干净重跑与审计已完成；准备非覆盖式重跑Fixed RAG
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的dirty开发诊断链路已闭合；Direct干净重跑配置已在提交`673fe94`固定，并通过完整200条无GPU预检，但最近两次检查服务器四张GPU均被其他用户任务占用，因此尚未生成新预测或指标。Fixed RAG、Fixed 2-Step和ReAct也尚需从干净Commit使用独立目录重跑。SFT和GRPO尚未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的dirty开发诊断链路已闭合；其中Direct已在干净提交`673fe94`使用独立目录完成200条重跑与严格审计，EM/F1为0.21/0.268131、总Token 14,473，预测文件与早期运行逐字一致。Fixed RAG、Fixed 2-Step和ReAct尚需从干净Commit使用独立目录重跑。SFT和GRPO尚未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -15,7 +15,7 @@
 - 明确主线：HotpotQA → BM25 → Search/Answer Agent → LoRA SFT → GRPO；
 - 主模型确定为 `Qwen/Qwen2.5-3B-Instruct`；
 - 明确单张 24GB RTX 4090 足以完成 Qwen2.5-3B 基础推理，3B LoRA/QLoRA 核心版本可按任务使用一张或多张空闲 GPU；
-- 更新服务器 GPU 授权：不设最多两张的限制，每次检查实时占用后可使用任意空闲卡；四张 RTX 4090 均空闲时可按任务需要使用全部四张；
+- 更新服务器 GPU 授权：不设最多两张或必须完全空闲的限制；每次检查实时状态后，在能容纳任务并保留安全余量的卡中优先选择空闲显存最大的物理GPU，空闲显存接近时再选利用率较低者；允许在剩余显存充足时与已有任务共享显卡，但不得终止、抢占或干预他人进程；
 - 明确 Baseline、Reward、Budget Sweep、Ablation 和 Failure Analysis 的实验框架；
 - 核对 Search-R1、Search Wisely、R1-Searcher、OTC-PO、IKEA、StepSearch 等相关工作，项目定位调整为复现与扩展；
 - 创建项目级说明、进度交接和公开 README 文档；
@@ -139,6 +139,7 @@
 - 完成服务器M4干净Commit对齐与运行验收：使用完整Git bundle导入`984cbf9`，确认服务器旧提交`c94ef55`是其祖先后，只执行带备份分支和stash的fast-forward；未使用`git reset --hard`。备份分支为`backup/pre-m4-align-20260828-c94ef55`，stash对象为`3dcc53d`。对齐后服务器`main`、`origin/main`均为`984cbf9`且工作区干净；`data/raw/`、`data/processed/`、`outputs/`的文件数、大小及五份关键Summary哈希保持不变。隐藏GPU运行246项测试全部通过，并依次完成Direct、Fixed RAG、Fixed 2-Step、ReAct四个完整200条配置预检。
 - 完成M2 Retriever干净Commit非覆盖式重跑：新增与原算法配置仅运行名/输出目录不同的`bm25_debug_original_question_clean_v1`，在服务器干净提交`591d420`、隐藏GPU条件下运行固定200条。K=1～5的Document Recall、Evidence Coverage和全Gold覆盖率均与早期运行一致，Top-5为0.8775/0.874167/0.765；47条Miss、全候选Upper Bound 1.0和Oracle标题Query Top-1/3/5成功率0.8725/0.97/0.995均复现。排除耗时后的确定性摘要仍为`525e8e19edc154642acccad254c1c8cf1c97c488f9ff85fe94972ee50b27e9b0`，严格审计通过且旧输出哈希未变。
 - 完成Direct干净重跑配置与无GPU预检：新增`direct_debug_200_clean_v1`，与原200条配置归一化比较后只有`run_name`和`output_dir`不同，固定Qwen模型/revision、`direct_qa_v1`、64生成Token、贪心解码和200个样本均未改变。服务器干净提交`673fe94`预检通过，固定首尾ID、两个Train文件、Raw/Split Manifest哈希和配置SHA256均已记录；预检前后新输出目录均不存在。真实GPU生成尚未开始。
+- 完成Direct干净Commit非覆盖式重跑与严格审计：按最新GPU规则选择当时空闲显存最大的物理GPU 2，并通过`CUDA_VISIBLE_DEVICES=2`映射为逻辑`cuda:0`；模型加载前仍有约22.5 GiB空闲。200/200条有效、0错误，Answer EM/F1/P/R为0.21/0.268131/0.278714/0.275417，Input/Generated/Total Token为13,507/966/14,473，1条达到生成上限。严格对象回读、Gold重算、Summary派生、配置/数据/代码/Commit/GPU记录、文件哈希和旧输出保护全部通过；新旧预测SHA256完全一致。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -146,7 +147,7 @@
 ## 3. 尚未完成事项
 
 - M2干净重跑配置与报告尚未形成下一次GitHub阶段发布；
-- Direct、Fixed RAG、Fixed 2-Step、ReAct尚需在干净阶段快照上非覆盖式重跑，当前开发数字不能直接发布或写入简历；
+- Fixed RAG、Fixed 2-Step、ReAct尚需在干净阶段快照上非覆盖式重跑；当前Debug结果不能直接作为官方Test或最终简历指标；
 - SFT 数据、LoRA SFT、GRPO、Reward Sweep；
 - Budget 实验、消融、失败分析、Demo 和最终简历结果。
 
@@ -211,7 +212,7 @@
 | 基础 Reward | Answer + Evidence - Search Cost - Invalid Action |
 | 初始上下文 | 2K 起步，稳定后尝试 4K |
 | 初始搜索配置 | Top-K 3～5，Max Search Calls 3～4；最终值由实验决定 |
-| GPU 使用策略 | 运行前检查实时占用并用 `CUDA_VISIBLE_DEVICES` 选择空闲物理卡；不设两张上限，四张均空闲时可全部使用；GRPO 可从 Policy/rollout 双卡分工起步，再按实测扩展 |
+| GPU 使用策略 | 运行前检查空闲显存、利用率和已有进程；在可容纳任务并留有安全余量的卡中优先选择空闲显存最大者，接近时选利用率较低者；允许剩余显存充足时共享，但不终止或抢占他人任务；用`CUDA_VISIBLE_DEVICES`记录物理/逻辑映射；GRPO可从Policy/rollout双卡分工起步 |
 | 核心展示 | Accuracy-Cost Curve、Budget Sweep、Reward Ablation、Failure Analysis |
 | 项目定位 | 研究型工程复现与扩展，不声称首次提出成本感知搜索 |
 | 协作方式 | 学习与交付并重；核心或高学习价值任务让用户参与编写，机械或低学习价值任务由 Codex 直接完成，完成后统一讲解和测试 |
@@ -229,7 +230,7 @@
 - 当前交互环境：Windows PowerShell；
 - GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0环境与Qwen Smoke Test实现快照为`7cee0e0`，M1.1起步与占位结构清理快照为`d78e71f`，M4无训练Baseline实现快照为`0097a96`，发布状态文档提交为`984cbf9`，均已发布到`main`；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
-- 服务器 GPU：可见 4 张 NVIDIA GeForce RTX 4090（每张 24564 MiB），驱动 595.71.05；不设最多两张的固定上限，每次运行前检查空闲显存、利用率和已有进程，可使用任意空闲卡，四张均空闲时可按任务需要全部使用；
+- 服务器 GPU：可见4张NVIDIA GeForce RTX 4090（每张24564 MiB），驱动595.71.05；不设最多两张或必须完全空闲的限制。每次运行前检查空闲显存、利用率和已有进程，在满足任务峰值与安全余量的卡中优先选择空闲显存最大者；允许显存充足时共享使用，但不得终止、抢占或干预他人任务；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
 - 服务器 Python/Conda：已创建 `/home/GaoLF/.conda/envs/budgetrag-rl`，其中 Python 3.11.15、pip 26.1.2、`torch 2.11.0+cu128`、`numpy 2.4.6`、`transformers 5.14.1`、`tokenizers 0.22.2`、`safetensors 0.8.0`、`accelerate 1.14.0`、`huggingface-hub 1.28.0`、`datasets 5.0.1` 和 `pyarrow 25.0.1`。非登录 Shell 仍可能解析到系统 Python，执行项目命令前必须显式激活环境或使用 `conda run -n budgetrag-rl`；
 - 服务器工具：Git 2.34.1、`tmux` 和 `screen` 可用；未发现 Slurm 命令；
@@ -243,24 +244,24 @@
 
 ## 6. 当前阻塞项
 
-Direct干净重跑当前只有共享GPU资源阻塞，没有代码、配置或数据阻塞。最近两次`nvidia-smi`检查中，物理GPU 0被其他用户进程占用约13.7 GiB，GPU 1～3各被占用约2.6 GiB且保持实际计算利用率；其中GPU 1的进程结束后又立即启动新进程，暂时没有符合项目规则的空闲卡。不得抢占、终止或与这些任务争用显卡。新输出目录尚不存在，服务器仍处于干净提交`673fe94`，可以在任意GPU真正空闲后直接运行。
+Direct干净重跑已完成，当前没有代码、配置、数据或GPU阻塞。后续共享GPU运行仍存在显存竞争和性能波动风险：启动前必须按最新规则重新检查，若空闲显存不足、余量过小或发生OOM/异常波动，应改选其他卡或等待，不得终止、抢占或干预他人任务。
 
 ## 7. 下一项最小任务
 
-**从干净Commit非覆盖式重跑200条Direct LLM Baseline，并严格核验输出。**
+**从干净Commit非覆盖式重跑200条Fixed RAG Baseline，并严格核验输出。**
 
-下一步重新运行`nvidia-smi`；只有确认至少一张物理GPU没有他人计算进程后，才通过`CUDA_VISIBLE_DEVICES`暴露该卡并运行固定200条Direct。运行后严格核对Commit/dirty状态、配置/数据/代码哈希、固定样本顺序、200条预测与指标、Summary派生值、Token、旧输出保护和运行日志；不改变Direct Prompt、模型revision或解码参数。
+下一步新增只改变运行名和输出目录的Fixed RAG干净重跑配置，先完成无GPU预检；随后运行`nvidia-smi`，在满足约6 GiB历史模型峰值并留有安全余量的卡中选择空闲显存最大者，通过`CUDA_VISIBLE_DEVICES`运行固定200条。运行后严格核对Commit/dirty状态、配置/数据/代码哈希、固定样本顺序、200条预测/指标、Retriever覆盖、Search Calls、Token、旧输出保护和运行日志；不改变原问题Query、BM25 Top-5、Prompt、模型revision或解码参数。
 
 ## 8. 接下来三到五项任务
 
-1. 在独立输出目录非覆盖式重跑Direct并核验结果；
-2. 依次非覆盖式重跑Fixed RAG、Fixed 2-Step和ReAct；
+1. 在独立输出目录非覆盖式重跑Fixed RAG并核验结果；
+2. 依次非覆盖式重跑Fixed 2-Step和ReAct；
 3. 固化M4验收和公开Baseline总结；
 4. M5先设计和验收最小SFT轨迹构造，不直接生成大规模训练数据。
 
 ## 9. 最近一次测试或实验结果
 
-- Direct干净配置`direct_debug_200_clean_v1`等价性检查通过，配置SHA256为`d2b94369dcea1994ef64efcd6e262170b059f82e207c5fdff4cfa902652952e6`。服务器`673fe94`隐藏GPU预检固定读取200条样本、首尾ID`5a712aae5542994082a3e610`/`5ae7ead355429952e35ea9e1`和两个Train文件，模型revision与Prompt/生成上限符合固定值，输出`direct_debug_preflight=PASS`；新输出目录前后均不存在。随后两次GPU检查均显示四张卡有其他用户计算进程，本轮未加载Qwen、未生成预测或新效果指标。
+- Direct干净重跑在服务器提交`673fe94`、物理GPU 2/逻辑`cuda:0`完成并通过严格审计：200条预测严格恢复且全部有效，Gold重算得到EM/F1/P/R 0.21/0.268131/0.278714/0.275417，Input/Generated/Total Token 13,507/966/14,473，1条达到64 Token上限。`predictions.jsonl`、`answer_metrics.jsonl`、`summary.json`和`run.log` SHA256为`5d8349e183b5a1ff7704abddd962e05b82271348f6ed65cbb5db368b5f93772d`、`2deb597db7bf1b0fa1602456da5df39e5bfda44bd4db3f9e5c53a831d3c48a65`、`8165b8e95926efef1d9d2f83d042fb9fd8e655cef11f1dabb3708d66635006ff`和`e19f4a65f819820adc8d53f5efc4da5ad9dff73c0a7c0d312c713b7a87937579`；Git记录`dirty=false`，旧Summary哈希未变，新旧预测文件完全相同。
 - M2 Retriever已在服务器干净提交`591d420`完成非覆盖式重跑并通过严格审计：200条逐样本结果、47条Top-5 Miss、Summary自记录哈希、Commit和`dirty=false`均一致；K=1～5全部质量指标、Oracle统计和确定性摘要与早期运行完全相同。新`per_sample.jsonl`、`misses_at_5.jsonl`和`summary.json` SHA256分别为`c6abe6508f156e55639a46e31ddca6fc8882d7c4f2777d081dfb75317174d7c3`、`18e1e7ec20dfff3713d6a0db5ba871f30a37f4f4604b9828b125468444becbd2`和`7a18bfdbd5cd3a205b1d535bb4f7b2526a9e267962d42f00999b010ed28f2c99`。Search延迟P50/P90为0.041515/0.077686毫秒，仅作本机诊断。
 - 服务器已从`c94ef55`安全fast-forward到`984cbf9`：对齐前建立备份分支并stash全部未提交源码，对齐后`main`与服务器`origin/main`一致且工作区干净。受保护资产核对仍为`data/raw` 12个文件、`data/processed` 1个文件、`outputs` 34个文件；五份Retriever/Baseline Summary SHA256与对齐前完全一致。
 - 在服务器`984cbf9`隐藏全部GPU运行完整`unittest`共246项，全部通过，用时0.429秒。随后四个200条配置预检全部通过：Direct固定读取200条样本；Fixed RAG完成200次BM25预览；Fixed 2-Step完成200次首轮BM25及200个Query Prompt；ReAct完成200个BM25索引及200个初始Prompt。四者首尾样本ID、模型revision、Raw/Split/Corpus哈希均与既有固定值一致，预检未加载模型，Fixed 2-Step/ReAct明确未读Gold或写输出。
@@ -505,6 +506,7 @@ Direct干净重跑当前只有共享GPU资源阻塞，没有代码、配置或�
 - `configs/evaluation/direct_debug_first10_v1.json`：固定Debug前10条、Qwen revision、Prompt、贪心生成长度和输出目录的真实Direct开发诊断配置。
 - `configs/evaluation/direct_debug_200_v1.json`：固定完整200条Debug、Qwen revision、Prompt、贪心生成长度和独立输出目录的Direct配置。
 - `configs/evaluation/direct_debug_200_clean_v1.json`：与原Direct 200条算法/数据/模型字段一致、使用独立运行名和输出目录的干净重跑配置。
+- `reports/tables/direct_debug_200_clean_v1.md`：Direct干净重跑的定义、固定配置、效果/Token、GPU映射、输出哈希和严格审计报告。
 - `scripts/run_direct_debug_baseline.py`：无GPU预检，以及一次加载Qwen、按固定ID顺序批量生成、生成后连接Gold并保存预测/指标/来源/汇总的统一实验入口。
 - `tests/test_run_direct_debug_baseline.py`：临时Parquet上的预检无写入、顺序、单实例复用、Gold隔离和配置失败前置测试。
 - `reports/failure_cases/direct_debug_first10_v1_audit.md`：前10条Prediction/Gold/Supporting Facts逐样本行为诊断、指标解释边界及完整200条Go/No-Go结论。
@@ -524,6 +526,7 @@ Direct干净重跑当前只有共享GPU资源阻塞，没有代码、配置或�
 - 服务器 `outputs/retrieval/bm25_debug_original_question_clean_v1/`：干净提交`591d420`产生的非覆盖式M2重跑输出，含200条逐样本结果、47条Top-5 Miss和可追溯Summary。
 - 服务器 `outputs/baselines/direct_debug_first10_v1/`：`predictions.jsonl`、`answer_metrics.jsonl`和`summary.json`；属于Git忽略的10条开发诊断输出。
 - 服务器 `outputs/baselines/direct_debug_200_v1/`：`predictions.jsonl`、`answer_metrics.jsonl`、`summary.json`和`run.log`；属于Git忽略的完整200条dirty工作区开发输出。
+- 服务器 `outputs/baselines/direct_debug_200_clean_v1/`：干净提交`673fe94`产生的Direct非覆盖式重跑输出，包含200条预测/指标、Summary和GPU运行日志。
 
 当前可用的只读检查命令：
 
