@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-28（Asia/Shanghai）
-> **当前里程碑：** Direct干净重跑与审计已完成；准备非覆盖式重跑Fixed RAG
+> **当前里程碑：** Fixed RAG干净重跑与审计已完成；准备非覆盖式重跑Fixed 2-Step
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的dirty开发诊断链路已闭合；其中Direct已在干净提交`673fe94`使用独立目录完成200条重跑与严格审计，EM/F1为0.21/0.268131、总Token 14,473，预测文件与早期运行逐字一致。Fixed RAG、Fixed 2-Step和ReAct尚需从干净Commit使用独立目录重跑。SFT和GRPO尚未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline的dirty开发诊断链路已闭合；Direct已在干净提交`673fe94`完成200条重跑，EM/F1为0.21/0.268131、总Token 14,473；Fixed RAG已在干净提交`a56e4b5`完成200条重跑，EM/F1为0.58/0.655965、200次搜索、总Token 159,697。两者的新旧预测文件均逐字一致并通过严格审计。Fixed 2-Step和ReAct尚需从干净Commit使用独立目录重跑。SFT和GRPO尚未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -140,14 +140,15 @@
 - 完成M2 Retriever干净Commit非覆盖式重跑：新增与原算法配置仅运行名/输出目录不同的`bm25_debug_original_question_clean_v1`，在服务器干净提交`591d420`、隐藏GPU条件下运行固定200条。K=1～5的Document Recall、Evidence Coverage和全Gold覆盖率均与早期运行一致，Top-5为0.8775/0.874167/0.765；47条Miss、全候选Upper Bound 1.0和Oracle标题Query Top-1/3/5成功率0.8725/0.97/0.995均复现。排除耗时后的确定性摘要仍为`525e8e19edc154642acccad254c1c8cf1c97c488f9ff85fe94972ee50b27e9b0`，严格审计通过且旧输出哈希未变。
 - 完成Direct干净重跑配置与无GPU预检：新增`direct_debug_200_clean_v1`，与原200条配置归一化比较后只有`run_name`和`output_dir`不同，固定Qwen模型/revision、`direct_qa_v1`、64生成Token、贪心解码和200个样本均未改变。服务器干净提交`673fe94`预检通过，固定首尾ID、两个Train文件、Raw/Split Manifest哈希和配置SHA256均已记录；预检前后新输出目录均不存在。真实GPU生成尚未开始。
 - 完成Direct干净Commit非覆盖式重跑与严格审计：按最新GPU规则选择当时空闲显存最大的物理GPU 2，并通过`CUDA_VISIBLE_DEVICES=2`映射为逻辑`cuda:0`；模型加载前仍有约22.5 GiB空闲。200/200条有效、0错误，Answer EM/F1/P/R为0.21/0.268131/0.278714/0.275417，Input/Generated/Total Token为13,507/966/14,473，1条达到生成上限。严格对象回读、Gold重算、Summary派生、配置/数据/代码/Commit/GPU记录、文件哈希和旧输出保护全部通过；新旧预测SHA256完全一致。
+- 完成Fixed RAG干净配置、无GPU预检、非覆盖式重跑与严格审计：新增`fixed_rag_debug_200_clean_v1`，归一化后与原配置仅运行名/输出目录不同；服务器干净提交`a56e4b5`的200题BM25预检和真实运行均通过。物理GPU 1映射为逻辑`cuda:0`，200/200条有效、0错误，Answer EM/F1/P/R为0.58/0.655965/0.656480/0.679917，Document Recall/Evidence Coverage为0.8775/0.874167，153条完整覆盖全部Gold Evidence；200次Search，Retrieved/Input/Generated/Total Token为142,552/158,662/1,035/159,697。严格对象回读、原问题Query/一次Search约束、Gold重算、Summary派生、配置/数据/代码/Commit/GPU记录、文件哈希和旧输出保护全部通过；新旧预测与指标文件均逐字一致。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
 
 ## 3. 尚未完成事项
 
-- M2干净重跑配置与报告尚未形成下一次GitHub阶段发布；
-- Fixed RAG、Fixed 2-Step、ReAct尚需在干净阶段快照上非覆盖式重跑；当前Debug结果不能直接作为官方Test或最终简历指标；
+- M2、Direct和Fixed RAG的干净重跑配置与报告尚未形成下一次GitHub阶段发布；
+- Fixed 2-Step、ReAct尚需在干净阶段快照上非覆盖式重跑；当前Debug结果不能直接作为官方Test或最终简历指标；
 - SFT 数据、LoRA SFT、GRPO、Reward Sweep；
 - Budget 实验、消融、失败分析、Demo 和最终简历结果。
 
@@ -244,23 +245,25 @@
 
 ## 6. 当前阻塞项
 
-Direct干净重跑已完成，当前没有代码、配置、数据或GPU阻塞。后续共享GPU运行仍存在显存竞争和性能波动风险：启动前必须按最新规则重新检查，若空闲显存不足、余量过小或发生OOM/异常波动，应改选其他卡或等待，不得终止、抢占或干预他人任务。
+Fixed RAG干净重跑已完成，当前没有代码、配置、数据或GPU阻塞。后续共享GPU运行仍存在显存竞争和性能波动风险：启动前必须按最新规则重新检查，若空闲显存不足、余量过小或发生OOM/异常波动，应改选其他卡或等待，不得终止、抢占或干预他人任务。
 
 ## 7. 下一项最小任务
 
-**从干净Commit非覆盖式重跑200条Fixed RAG Baseline，并严格核验输出。**
+**从干净Commit非覆盖式重跑200条Fixed 2-Step RAG Baseline，并严格核验输出。**
 
-下一步新增只改变运行名和输出目录的Fixed RAG干净重跑配置，先完成无GPU预检；随后运行`nvidia-smi`，在满足约6 GiB历史模型峰值并留有安全余量的卡中选择空闲显存最大者，通过`CUDA_VISIBLE_DEVICES`运行固定200条。运行后严格核对Commit/dirty状态、配置/数据/代码哈希、固定样本顺序、200条预测/指标、Retriever覆盖、Search Calls、Token、旧输出保护和运行日志；不改变原问题Query、BM25 Top-5、Prompt、模型revision或解码参数。
+下一步新增只改变运行名和输出目录的Fixed 2-Step干净重跑配置，先完成无GPU预检；随后运行`nvidia-smi`，在能容纳模型并留有安全余量的卡中选择空闲显存最大者，通过`CUDA_VISIBLE_DEVICES`运行固定200条。运行后严格核对Commit/dirty状态、配置/数据/代码哈希、固定样本顺序、第二Query行为、200条预测/指标、Retriever覆盖、两次Search成本、分阶段Token、旧输出保护和运行日志；不改变第一次原问题Query、BM25 Top-5、第二Query Prompt、最终Answer Prompt、模型revision或解码参数。
 
 ## 8. 接下来三到五项任务
 
-1. 在独立输出目录非覆盖式重跑Fixed RAG并核验结果；
-2. 依次非覆盖式重跑Fixed 2-Step和ReAct；
+1. 在独立输出目录非覆盖式重跑Fixed 2-Step并核验结果；
+2. 非覆盖式重跑ReAct并核验结果；
 3. 固化M4验收和公开Baseline总结；
 4. M5先设计和验收最小SFT轨迹构造，不直接生成大规模训练数据。
 
 ## 9. 最近一次测试或实验结果
 
+- Fixed RAG干净重跑在服务器提交`a56e4b5`、物理GPU 1/逻辑`cuda:0`完成并通过严格审计：200条预测严格恢复且全部有效，所有Query均等于原问题且每题固定一次Search；Gold重算得到EM/F1/P/R 0.58/0.655965/0.656480/0.679917，Document Recall/Evidence Coverage 0.8775/0.874167，153条完整覆盖Gold Evidence，Retrieved/Input/Generated/Total Token 142,552/158,662/1,035/159,697，无样本达到64 Token上限。`predictions.jsonl`、`answer_retrieval_metrics.jsonl`、`summary.json`和`run.log` SHA256为`bc746b4b16b525474bec620787016eaf435c2c413e177f6dd4c393f27dbcd56b`、`b9a9383cc73dd287925cf32a69a00a402c6be95b8839af72294b9a8d2821859c`、`d0edea5c04a424db181f98f2d62488fd2343c59d174dd7543356debae829c838`和`bedbbe065336ef9d1c17dadf285a283f0622b4b6586bc9dba38c2df47af77bcc`；Git记录`dirty=false`，新旧预测与指标文件均完全相同。
+- Fixed RAG审计后在服务器提交`a56e4b5`隐藏全部GPU运行完整`unittest`共246项，全部通过，用时0.458秒；测试产生的输出仅位于自动清理的临时目录，仓库仍保持干净。
 - Direct干净重跑在服务器提交`673fe94`、物理GPU 2/逻辑`cuda:0`完成并通过严格审计：200条预测严格恢复且全部有效，Gold重算得到EM/F1/P/R 0.21/0.268131/0.278714/0.275417，Input/Generated/Total Token 13,507/966/14,473，1条达到64 Token上限。`predictions.jsonl`、`answer_metrics.jsonl`、`summary.json`和`run.log` SHA256为`5d8349e183b5a1ff7704abddd962e05b82271348f6ed65cbb5db368b5f93772d`、`2deb597db7bf1b0fa1602456da5df39e5bfda44bd4db3f9e5c53a831d3c48a65`、`8165b8e95926efef1d9d2f83d042fb9fd8e655cef11f1dabb3708d66635006ff`和`e19f4a65f819820adc8d53f5efc4da5ad9dff73c0a7c0d312c713b7a87937579`；Git记录`dirty=false`，旧Summary哈希未变，新旧预测文件完全相同。
 - M2 Retriever已在服务器干净提交`591d420`完成非覆盖式重跑并通过严格审计：200条逐样本结果、47条Top-5 Miss、Summary自记录哈希、Commit和`dirty=false`均一致；K=1～5全部质量指标、Oracle统计和确定性摘要与早期运行完全相同。新`per_sample.jsonl`、`misses_at_5.jsonl`和`summary.json` SHA256分别为`c6abe6508f156e55639a46e31ddca6fc8882d7c4f2777d081dfb75317174d7c3`、`18e1e7ec20dfff3713d6a0db5ba871f30a37f4f4604b9828b125468444becbd2`和`7a18bfdbd5cd3a205b1d535bb4f7b2526a9e267962d42f00999b010ed28f2c99`。Search延迟P50/P90为0.041515/0.077686毫秒，仅作本机诊断。
 - 服务器已从`c94ef55`安全fast-forward到`984cbf9`：对齐前建立备份分支并stash全部未提交源码，对齐后`main`与服务器`origin/main`一致且工作区干净。受保护资产核对仍为`data/raw` 12个文件、`data/processed` 1个文件、`outputs` 34个文件；五份Retriever/Baseline Summary SHA256与对齐前完全一致。
@@ -405,7 +408,7 @@ Direct干净重跑已完成，当前没有代码、配置、数据或GPU阻塞�
 - Query Prompt v3的真实复测同样在物理GPU 0完成：生成合法第二Query `Johnny Galecki roles`，第二次Top-5与第一次重复4篇，合并后6篇唯一文档；最终答案`Johnny Galecki`，Answer EM/F1和Document Recall/Evidence Coverage均为1，Search Calls=2，分阶段Context/Query Input/Query Generated/Answer Input/Answer Generated为661/947/13/882/4，总Token=1,846。预测JSONL为9,841字节，SHA256=`1092e7f23fc0a9bcc28ac0b3547e6aaf2ca0fe3d97c868f9225a6961cc0ea75e`，严格回读一致且递归字段检查无Gold/Supporting Facts键。该结果来自dirty工作区单样本开发Smoke Test，不是正式指标。
 - 缓存核对显示用户级 Datasets 目录原有约 4.3 GiB 其他 JSON 缓存；本次 HotpotQA Hub 缓存仅约 36 KiB 元数据，未下载约 342.60 MiB 的完整 Distractor Parquet；
 - `AGENTS.md`、`PROJECT.md`、`PROGRESS.md` 和 `README.md` 的学习型协作原则已完成一致性检查；
-- 当前已有经过人工样例验证的Answer/Evidence指标、200条Retriever开发诊断和200条Direct开发诊断；尚无干净快照上的Direct、Fixed RAG、Agent、SFT或GRPO正式结果，因此没有可用于简历的最终指标；
+- 当前已有经过人工样例验证的Answer/Evidence指标，以及干净快照上的200条Retriever、Direct和Fixed RAG Debug诊断；尚无官方Test、SFT或GRPO正式结果，因此没有可用于简历的最终指标；
 - 当前不存在任何 SFT/GRPO Checkpoint。
 
 ## 10. 重要文件与运行命令
@@ -487,13 +490,16 @@ Direct干净重跑已完成，当前没有代码、配置、数据或GPU阻塞�
 - `tests/test_fixed_rag_batch.py`：批次顺序、候选池隔离、Gold后连接、部分证据覆盖、成本汇总和错误连接边界测试。
 - `configs/evaluation/fixed_rag_debug_first10_v1.json`：固定Debug前10条、BM25 Top-5、Qwen revision、Prompt、贪心生成长度和输出目录的Fixed RAG配置。
 - `configs/evaluation/fixed_rag_debug_200_v1.json`：与前10条同算法参数的完整200条Fixed RAG配置，使用独立输出目录。
+- `configs/evaluation/fixed_rag_debug_200_clean_v1.json`：与原Fixed RAG 200条算法/数据/模型字段一致、使用独立运行名和输出目录的干净重跑配置。
 - `scripts/run_fixed_rag_debug_baseline.py`：无GPU/无Gold预检，以及一次加载Qwen、逐题BM25、批量生成、生成后Gold评价和可追溯结果保存入口。
 - `tests/test_run_fixed_rag_debug_baseline.py`：临时真实文件上的Gold读取时序、跨题隔离、预检无写入和模型加载前失败测试。
 - `reports/failure_cases/fixed_rag_debug_first10_v1_audit.md`：Fixed前10条完整性、Answer/Retrieval/Token结果、与Direct逐样本配对，以及Over-search、Under-search和Reader失败审计。
 - `reports/failure_cases/fixed_2step_debug_first10_v1_audit.md`：Fixed 2-Step前10条完整性、第二Query/重复文档诊断、与Direct/Fixed RAG配对，以及检索增益未转化和Reader退化案例。
 - `reports/tables/fixed_rag_debug_200_v1_development.md`：Fixed 200条完整性、Answer/Retrieval/Token结果、分组统计、Direct配对类别、5条检索负收益反例和Accuracy-Cost解释。
+- `reports/tables/fixed_rag_debug_200_clean_v1.md`：Fixed RAG干净重跑的定义、固定配置、效果/检索/Token、Direct对比、GPU映射、输出哈希和严格审计报告。
 - `reports/tables/fixed_2step_debug_200_v1_development.md`：Fixed 2-Step 200条完整性、三Baseline Accuracy-Cost、配对纠错/退化、Retriever转化率、重复文档和代表性失败分析。
 - 服务器 `outputs/baselines/fixed_rag_debug_200_v1/`：`predictions.jsonl`、`answer_retrieval_metrics.jsonl`、`summary.json`和`run.log`；属于Git忽略的完整200条dirty工作区开发输出。
+- 服务器 `outputs/baselines/fixed_rag_debug_200_clean_v1/`：干净提交`a56e4b5`产生的Fixed RAG非覆盖式重跑输出，包含200条预测/指标、Summary和GPU运行日志。
 - 服务器 `outputs/baselines/fixed_2step_debug_first10_v1/`：`predictions.jsonl`、`answer_retrieval_metrics.jsonl`和`summary.json`；属于Git忽略的前10条dirty工作区开发诊断输出。
 - 服务器 `outputs/baselines/fixed_2step_debug_200_v1/`：`predictions.jsonl`、`answer_retrieval_metrics.jsonl`和`summary.json`；属于Git忽略的完整200条dirty工作区开发诊断输出。
 - 服务器 `outputs/baselines/react_debug_200_v1/`：`predictions.jsonl`、`answer_retrieval_evidence_metrics.jsonl`、`summary.json`和`run.log`；属于Git忽略的完整200条dirty工作区开发诊断输出。
@@ -665,16 +671,16 @@ CUDA_VISIBLE_DEVICES= PYTHONPATH=src python scripts/run_fixed_rag_debug_baseline
 CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/run_fixed_rag_debug_baseline.py
 ```
 
-当前Fixed RAG完整200条无GPU、无Gold预检命令：
+Fixed RAG干净重跑配置的无GPU、无Gold预检命令：
 
 ```bash
-CUDA_VISIBLE_DEVICES= PYTHONPATH=src python scripts/run_fixed_rag_debug_baseline.py --config configs/evaluation/fixed_rag_debug_200_v1.json --validate-only
+CUDA_VISIBLE_DEVICES= PYTHONPATH=src python scripts/run_fixed_rag_debug_baseline.py --config configs/evaluation/fixed_rag_debug_200_clean_v1.json --validate-only
 ```
 
-当前Fixed RAG完整200条真实开发诊断命令（物理卡号必须按实时空闲情况选择）：
+Fixed RAG干净重跑使用的真实命令（输出已经存在，Runner会拒绝覆盖；物理卡号必须按实时空闲情况选择）：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/run_fixed_rag_debug_baseline.py --config configs/evaluation/fixed_rag_debug_200_v1.json
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/run_fixed_rag_debug_baseline.py --config configs/evaluation/fixed_rag_debug_200_clean_v1.json
 ```
 
 当前固定Debug前10条Direct开发诊断命令（物理卡号应在运行前根据实际空闲情况选择）：
