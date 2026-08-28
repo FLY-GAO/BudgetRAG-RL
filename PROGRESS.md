@@ -152,7 +152,6 @@
 
 ## 3. 尚未完成事项
 
-- M4总体验收已形成，但本阶段新增提交尚未同步到GitHub；
 - 当前Debug结果不能直接作为官方Test或最终简历指标；
 - SFT 数据、LoRA SFT、GRPO、Reward Sweep；
 - Budget 实验、消融、失败分析、Demo 和最终简历结果。
@@ -235,7 +234,7 @@
 
 - 当前工作区：`D:\Codex\BudgetRAG-RL`；
 - 当前交互环境：Windows PowerShell；
-- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；M0环境与Qwen Smoke Test实现快照为`7cee0e0`，M1.1起步与占位结构清理快照为`d78e71f`，M4无训练Baseline实现快照为`0097a96`，发布状态文档提交为`984cbf9`，均已发布到`main`；
+- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；截至本次发布，M4无训练Baseline验收、M5 SFT Schema设计、首条真实轨迹审计和Canonical SFT包装实现均已同步到`origin/main`；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
 - 服务器 GPU：可见4张NVIDIA GeForce RTX 4090（每张24564 MiB），驱动595.71.05；不设最多两张或必须完全空闲的限制。每次运行前检查空闲显存、利用率和已有进程，在满足任务峰值与安全余量的卡中优先选择空闲显存最大者；允许显存充足时共享使用，但不得终止、抢占或干预他人任务；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
