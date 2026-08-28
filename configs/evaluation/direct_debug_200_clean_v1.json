@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "run_name": "direct_debug_200_clean_v1",
+  "status": "development_diagnostic",
+  "dataset": {
+    "raw_manifest": "data/manifests/hotpotqa_distractor_1908d6af.json",
+    "split_manifest": "data/manifests/hotpotqa_distractor_splits_v1.json",
+    "split": "debug",
+    "selection": "first_n",
+    "sample_count": 200
+  },
+  "model": {
+    "model_id": "Qwen/Qwen2.5-3B-Instruct",
+    "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "prompt_version": "direct_qa_v1"
+  },
+  "generation": {
+    "max_new_tokens": 64,
+    "do_sample": false
+  },
+  "output_dir": "outputs/baselines/direct_debug_200_clean_v1"
+}
