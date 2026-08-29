@@ -9,6 +9,10 @@ from budgetrag.training.sft_examples import SFTDecisionExample
 IGNORE_INDEX = -100
 
 
+class SFTSequenceTooLongError(ValueError):
+    """一条完整SFT样本超过配置上限，允许上层作为数据拒绝统计。"""
+
+
 class ChatTemplateTokenizer(Protocol):
     """本模块实际依赖的最小Tokenizer接口。"""
 
@@ -108,7 +112,7 @@ def tokenize_sft_decision_example(
         "full_ids",
     )
     if len(full_ids) > max_length:
-        raise ValueError(
+        raise SFTSequenceTooLongError(
             f"tokenized example length {len(full_ids)} exceeds max_length "
             f"{max_length}; silent truncation is forbidden."
         )

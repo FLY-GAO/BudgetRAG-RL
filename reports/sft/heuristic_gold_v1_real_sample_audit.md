@@ -1,6 +1,6 @@
 # M5.2 `heuristic_gold_v1` 真实Train样例审计（Bridge + Comparison）
 
-> 状态：一条Bridge和一条Comparison真实HotpotQA Train样本的完整轨迹、Environment回放及SFT前处理已通过；另按固定顺序完成前100条Bridge与前100条Comparison的边界扫描。第一版单样本构造器已实现一次/两次Search成功路径及稳定拒绝原因；质量过滤、批量SFT数据和训练尚未完成。
+> 状态：一条Bridge和一条Comparison真实HotpotQA Train样本的完整轨迹、Environment回放及SFT前处理已通过；另按固定顺序完成前100条Bridge与前100条Comparison的边界扫描。第一版单样本构造器已实现一次/两次Search成功路径及稳定拒绝原因，统一质量过滤也已完成单例连接验收；批量统计、SFT数据文件和训练尚未完成。
 
 ## 1. Bridge样本与Split边界
 
@@ -249,4 +249,6 @@ hpqa:v1:f7568e925d41979ecf73:sent:0
 - 2K上下文能够容纳大多数训练样本；
 - 该轨迹经过SFT后一定提高模型效果。
 
-“原问题检索后证据已经充分”的分支、第二Query来源证明和第二次Search现已实现。真实Morehead样本成功生成`Search→Search→Answer`；真实James Cameron样本执行合法第二Query后仍缺证据，保留两次Search成本并以`incomplete_evidence_after_second_query`拒绝。下一步实现单条Canonical轨迹的答案、证据、来源和2K质量过滤；暂不生成批量SFT数据或开始LoRA训练。
+“原问题检索后证据已经充分”的分支、第二Query来源证明和第二次Search现已实现。真实Morehead样本成功生成`Search→Search→Answer`；真实James Cameron样本执行合法第二Query后仍缺证据，保留两次Search成本并以`incomplete_evidence_after_second_query`拒绝。
+
+统一质量过滤会在构造器成功后重新计算Answer与Citation Evidence指标，复查首Query、后续Query可见来源和重复行为，再用真实Qwen Chat Template生成Assistant-only Labels并检查2K上限。Morehead样本在Top-K=5时第三个Decision Example达到2,993 Token，因此即使答案、证据和Query均正确仍以`example_too_long`拒绝；改为Top-K=3后，三个Decision Example分别为326、1,103和1,819 Token，全部通过。这个单例为第一版采用Top-K=3提供工程依据，但不能代替全Train的接受率、检索覆盖和Token分布统计。下一步增加批量汇总，仍不直接生成训练JSONL或开始LoRA训练。
