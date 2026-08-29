@@ -134,7 +134,7 @@ Distractor 的每题候选池只有3～10个段落，第一版使用标准库实
 
 ### Qwen2.5-3B-Instruct
 
-主模型确定为 `Qwen/Qwen2.5-3B-Instruct`。单张 24GB RTX 4090 已足以完成基础推理，并适合从 BF16 LoRA 开始验证 SFT；显存紧张时再使用 4-bit QLoRA。GRPO 可先采用一张卡训练 Policy、另一张卡运行 rollout/vLLM 的分工，随后根据实测决定是否利用更多空闲卡并行生成或训练。正式主线保持 3B，1.5B 可用于 Smoke Test，7B 只在主线完成且资源实测允许时尝试，14B 及以上不在当前范围。Agent与Baseline开发从2K上下文起步；固定Train前200条真实Tokenizer诊断表明2K会不成比例地过滤两次Search轨迹，因此SFT v1采用Top-K=3、最大序列长度4K的候选配置。正式批量训练前仍须用单张24GB RTX 4090完成LoRA显存Smoke Test，不以模型的最大上下文作为训练目标。
+主模型确定为 `Qwen/Qwen2.5-3B-Instruct`。单张 24GB RTX 4090 已足以完成基础推理；BF16 LoRA在4K长度、Micro Batch 1和Gradient Checkpointing下已完成真实前向、反向及一步参数更新，峰值分配显存约14.6 GiB，因此SFT主线继续使用BF16 LoRA，4-bit QLoRA只作为后续实测OOM时的降级方案。GRPO 可先采用一张卡训练 Policy、另一张卡运行 rollout/vLLM 的分工，随后根据实测决定是否利用更多空闲卡并行生成或训练。正式主线保持 3B，1.5B 可用于 Smoke Test，7B 只在主线完成且资源实测允许时尝试，14B 及以上不在当前范围。Agent与Baseline开发从2K上下文起步；固定Train前200条真实Tokenizer诊断表明2K会不成比例地过滤两次Search轨迹，因此SFT v1采用Top-K=3、最大序列长度4K，不以模型的最大上下文作为训练目标。
 
 ### 服务器 GPU 使用策略
 
@@ -401,7 +401,7 @@ budgetrag-rl/
 
 ### 参考时间表
 
-原计划估计全职10～12周、业余14～20周。当前剩余主线按以下顺序推进：动态Padding与LoRA Smoke Test、正式SFT、Answer-only GRPO、Evidence GRPO、Cost-aware GRPO、统一评估与失败分析、CLI/README。B8或FullWiki不进入第一版排期。时间表只作顺序参考；阶段验收失败时应顺延，不能通过跳过测试或Baseline追赶时间。
+原计划估计全职10～12周、业余14～20周。当前剩余主线按以下顺序推进：扩展Train/Internal Validation SFT数据、正式SFT、Answer-only GRPO、Evidence GRPO、Cost-aware GRPO、统一评估与失败分析、CLI/README。B8或FullWiki不进入第一版排期。时间表只作顺序参考；阶段验收失败时应顺延，不能通过跳过测试或Baseline追赶时间。
 
 ### 风险与降级顺序
 

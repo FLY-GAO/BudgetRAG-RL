@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "run_name": "sft_lora_overfit_v1",
+  "base_smoke_config_path": "configs/training/sft_lora_smoke_v1.json",
+  "training_example_count": 8,
+  "optimizer_steps": 5,
+  "output_dir": "outputs/training/sft_lora_overfit_v1"
+}

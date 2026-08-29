@@ -1,4 +1,4 @@
-"""只读预检或显式发布固定HotpotQA Train前缀的启发式SFT轨迹。"""
+"""只读预检或显式发布固定HotpotQA Train/Validation前缀的启发式SFT轨迹。"""
 
 from __future__ import annotations
 
@@ -42,12 +42,20 @@ SPLIT_MANIFEST_PATH = Path("data/manifests/hotpotqa_distractor_splits_v1.json")
 
 @dataclass(frozen=True, slots=True)
 class PreparedHeuristicSFTPreflight:
-    """保存完成数据边界核验后的真实Train输入和来源摘要。"""
+    """保存完成数据边界核验后的真实Split输入和来源摘要。"""
 
     inputs: tuple[HeuristicSFTBatchInput, ...]
-    project_train_size: int
+    split: SFTSplit
+    project_split_size: int
     raw_manifest_sha256: str
     split_manifest_sha256: str
+
+    @property
+    def project_train_size(self) -> int:
+        """兼容早期Train专用调用；Validation必须使用通用字段。"""
+        if self.split != SFTSplit.TRAIN:
+            raise AttributeError("project_train_size is only defined for Train.")
+        return self.project_split_size
 
 
 def _load_json_object(path: Path) -> dict[str, Any]:
@@ -185,6 +193,18 @@ def _validate_runtime_parameters(top_k: int, max_length: int) -> None:
             raise ValueError(f"{field_name} must be a positive integer.")
 
 
+def _normalize_sft_split(split: SFTSplit | str) -> SFTSplit:
+    """把CLI字符串或枚举统一为允许产生SFT数据的项目Split。"""
+    if isinstance(split, SFTSplit):
+        return split
+    if not isinstance(split, str):
+        raise TypeError("split must be an SFTSplit or string.")
+    try:
+        return SFTSplit(split.strip().lower())
+    except ValueError as error:
+        raise ValueError(f"unsupported SFT split: {split}") from error
+
+
 def _resolve_verified_split_files(
     project_root: Path,
     raw_manifest: dict[str, Any],
@@ -254,10 +274,12 @@ def prepare_preflight_inputs(
     *,
     project_root: Path = PROJECT_ROOT,
     sample_count: int = 10,
+    split: SFTSplit | str = SFTSplit.TRAIN,
 ) -> PreparedHeuristicSFTPreflight:
-    """验证数据版本和Split边界，再构建固定Train前缀输入。"""
+    """验证数据版本和Split边界，再构建固定项目Split前缀输入。"""
     if isinstance(sample_count, bool) or not isinstance(sample_count, int) or sample_count <= 0:
         raise ValueError("sample_count must be a positive integer.")
+    normalized_split = _normalize_sft_split(split)
     project_root = project_root.resolve()
     raw_manifest_path = project_root / RAW_MANIFEST_PATH
     split_manifest_path = project_root / SPLIT_MANIFEST_PATH
@@ -291,10 +313,16 @@ def prepare_preflight_inputs(
             raise ValueError(f"Reconstructed {split_name} size does not match Manifest.")
         if _hash_id_list(actual_ids) != expected["ids_sha256"]:
             raise ValueError(f"Reconstructed {split_name} IDs do not match Manifest.")
-    if sample_count > len(split_ids["train"]):
-        raise ValueError("sample_count exceeds the project Train split size.")
+    selected_split_ids = split_ids[normalized_split.value]
+    if sample_count > len(selected_split_ids):
+        raise ValueError(
+            "sample_count exceeds the project "
+            f"{normalized_split.value} split size."
+        )
 
-    selected_ids = split_ids["train"][:sample_count]
+    # Project Train和Internal Validation都由官方Train划分得到；官方Validation
+    # 被完整保留为Project Test，因此这里绝不能从official_validation_paths取样。
+    selected_ids = selected_split_ids[:sample_count]
     samples = _load_selected_samples(train_paths, selected_ids)
     data_revision = raw_manifest["dataset"]["revision"]
     inputs: list[HeuristicSFTBatchInput] = []
@@ -316,7 +344,7 @@ def prepare_preflight_inputs(
             HeuristicSFTBatchInput(
                 source=SFTSource(
                     sample_id=sample_id,
-                    split=SFTSplit.TRAIN,
+                    split=normalized_split,
                     builder=HEURISTIC_BUILDER_NAME,
                     data_revision=data_revision,
                     prompt_version=REACT_PROMPT_VERSION,
@@ -329,10 +357,24 @@ def prepare_preflight_inputs(
         )
     return PreparedHeuristicSFTPreflight(
         inputs=tuple(inputs),
-        project_train_size=len(split_ids["train"]),
+        split=normalized_split,
+        project_split_size=len(selected_split_ids),
         raw_manifest_sha256=raw_manifest_hash,
         split_manifest_sha256=split_manifest_hash,
     )
+
+
+def _prepared_metadata(
+    prepared: PreparedHeuristicSFTPreflight,
+) -> dict[str, object]:
+    """生成通用Split元数据，同时保留早期Train字段的向后兼容。"""
+    metadata: dict[str, object] = {
+        "project_split": prepared.split.value,
+        "project_split_size": prepared.project_split_size,
+    }
+    if prepared.split == SFTSplit.TRAIN:
+        metadata["project_train_size"] = prepared.project_split_size
+    return metadata
 
 
 def run_preflight(
@@ -341,13 +383,15 @@ def run_preflight(
     sample_count: int = 10,
     top_k: int = SFT_V1_TOP_K,
     max_length: int = SFT_V1_MAX_LENGTH,
+    split: SFTSplit | str = SFTSplit.TRAIN,
     tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
 ) -> dict[str, object]:
-    """加载固定Tokenizer并返回不写磁盘的真实Train批量摘要。"""
+    """加载固定Tokenizer并返回不写磁盘的真实Split批量摘要。"""
     _validate_runtime_parameters(top_k, max_length)
     prepared = prepare_preflight_inputs(
         project_root=project_root,
         sample_count=sample_count,
+        split=split,
     )
     tokenizer = tokenizer_factory(
         DEFAULT_MODEL_ID,
@@ -362,7 +406,7 @@ def run_preflight(
     )
     return {
         "sample_count": len(prepared.inputs),
-        "project_train_size": prepared.project_train_size,
+        **_prepared_metadata(prepared),
         "first_sample_id": prepared.inputs[0].source.sample_id,
         "last_sample_id": prepared.inputs[-1].source.sample_id,
         "top_k": top_k,
@@ -377,22 +421,24 @@ def run_preflight(
     }
 
 
-def build_train_dataset(
+def build_split_dataset(
     *,
     output_path: str | Path,
     project_root: Path = PROJECT_ROOT,
     sample_count: int = 200,
     top_k: int = SFT_V1_TOP_K,
     max_length: int = SFT_V1_MAX_LENGTH,
+    split: SFTSplit | str = SFTSplit.TRAIN,
     tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
 ) -> dict[str, object]:
-    """构造、暂存、回读并无覆盖发布固定Train前缀轨迹。"""
+    """构造、暂存、回读并无覆盖发布固定项目Split前缀轨迹。"""
     project_root = project_root.resolve()
     destination = _resolve_output_path(project_root, output_path)
     _validate_runtime_parameters(top_k, max_length)
     prepared = prepare_preflight_inputs(
         project_root=project_root,
         sample_count=sample_count,
+        split=split,
     )
     tokenizer = tokenizer_factory(
         DEFAULT_MODEL_ID,
@@ -423,7 +469,7 @@ def build_train_dataset(
         restored = tuple(
             iter_sft_trajectories_jsonl(
                 staging_path,
-                expected_split=SFTSplit.TRAIN,
+                expected_split=prepared.split,
             )
         )
         accepted_count = result.summary.to_payload()["accepted_count"]
@@ -444,7 +490,7 @@ def build_train_dataset(
 
     return {
         "sample_count": len(prepared.inputs),
-        "project_train_size": prepared.project_train_size,
+        **_prepared_metadata(prepared),
         "first_sample_id": prepared.inputs[0].source.sample_id,
         "last_sample_id": prepared.inputs[-1].source.sample_id,
         "top_k": top_k,
@@ -462,7 +508,28 @@ def build_train_dataset(
     }
 
 
-def build_train_dataset_manifest(
+def build_train_dataset(
+    *,
+    output_path: str | Path,
+    project_root: Path = PROJECT_ROOT,
+    sample_count: int = 200,
+    top_k: int = SFT_V1_TOP_K,
+    max_length: int = SFT_V1_MAX_LENGTH,
+    tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
+) -> dict[str, object]:
+    """兼容早期API：发布固定Project Train前缀轨迹。"""
+    return build_split_dataset(
+        output_path=output_path,
+        project_root=project_root,
+        sample_count=sample_count,
+        top_k=top_k,
+        max_length=max_length,
+        split=SFTSplit.TRAIN,
+        tokenizer_factory=tokenizer_factory,
+    )
+
+
+def build_split_dataset_manifest(
     *,
     dataset_path: str | Path,
     manifest_path: str | Path,
@@ -471,9 +538,10 @@ def build_train_dataset_manifest(
     sample_count: int = 200,
     top_k: int = SFT_V1_TOP_K,
     max_length: int = SFT_V1_MAX_LENGTH,
+    split: SFTSplit | str = SFTSplit.TRAIN,
     tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
 ) -> dict[str, object]:
-    """重构固定Train前缀并为完全一致的现有JSONL发布Manifest。"""
+    """重构固定项目Split前缀并为完全一致的现有JSONL发布Manifest。"""
     project_root = project_root.resolve()
     source = _resolve_existing_dataset_path(project_root, dataset_path)
     destination = _resolve_manifest_output_path(project_root, manifest_path)
@@ -483,6 +551,7 @@ def build_train_dataset_manifest(
     prepared = prepare_preflight_inputs(
         project_root=project_root,
         sample_count=sample_count,
+        split=split,
     )
     tokenizer = tokenizer_factory(
         DEFAULT_MODEL_ID,
@@ -496,7 +565,7 @@ def build_train_dataset_manifest(
         max_length=max_length,
     )
     restored = tuple(
-        iter_sft_trajectories_jsonl(source, expected_split=SFTSplit.TRAIN)
+        iter_sft_trajectories_jsonl(source, expected_split=prepared.split)
     )
     if not restored:
         raise ValueError("SFT dataset must contain at least one trajectory.")
@@ -560,12 +629,12 @@ def build_train_dataset_manifest(
             "split_manifest": SPLIT_MANIFEST_PATH.as_posix(),
             "split_manifest_sha256": prepared.split_manifest_sha256,
             "dataset_revision": expected_source.data_revision,
-            "project_split": SFTSplit.TRAIN.value,
+            "project_split": prepared.split.value,
         },
         "selection": {
-            "method": "project_train_prefix",
+            "method": f"project_{prepared.split.value}_prefix",
             "candidate_count": len(prepared.inputs),
-            "project_train_size": prepared.project_train_size,
+            f"project_{prepared.split.value}_size": prepared.project_split_size,
             "first_candidate_sample_id": prepared.inputs[0].source.sample_id,
             "last_candidate_sample_id": prepared.inputs[-1].source.sample_id,
         },
@@ -623,6 +692,31 @@ def build_train_dataset_manifest(
     }
 
 
+def build_train_dataset_manifest(
+    *,
+    dataset_path: str | Path,
+    manifest_path: str | Path,
+    generation_git_commit: str,
+    project_root: Path = PROJECT_ROOT,
+    sample_count: int = 200,
+    top_k: int = SFT_V1_TOP_K,
+    max_length: int = SFT_V1_MAX_LENGTH,
+    tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
+) -> dict[str, object]:
+    """兼容早期API：为固定Project Train前缀JSONL发布Manifest。"""
+    return build_split_dataset_manifest(
+        dataset_path=dataset_path,
+        manifest_path=manifest_path,
+        generation_git_commit=generation_git_commit,
+        project_root=project_root,
+        sample_count=sample_count,
+        top_k=top_k,
+        max_length=max_length,
+        split=SFTSplit.TRAIN,
+        tokenizer_factory=tokenizer_factory,
+    )
+
+
 def main() -> None:
     """默认只读预检；显式路径进入数据或Manifest发布模式。"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -633,6 +727,12 @@ def main() -> None:
     )
     parser.add_argument("--top-k", type=int, default=SFT_V1_TOP_K)
     parser.add_argument("--max-length", type=int, default=SFT_V1_MAX_LENGTH)
+    parser.add_argument(
+        "--split",
+        choices=tuple(split.value for split in SFTSplit),
+        default=SFTSplit.TRAIN.value,
+        help="项目数据用途；validation只用于Internal Validation，不参与反向传播",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--output-path",
@@ -669,15 +769,16 @@ def main() -> None:
                 "--dataset-path requires --manifest-path and "
                 "--generation-git-commit"
             )
-        payload = build_train_dataset_manifest(
+        payload = build_split_dataset_manifest(
             dataset_path=args.dataset_path,
             manifest_path=args.manifest_path,
             generation_git_commit=args.generation_git_commit,
             sample_count=sample_count,
             top_k=args.top_k,
             max_length=args.max_length,
+            split=args.split,
         )
-        pass_marker = "heuristic_sft_train_manifest_build=PASS"
+        pass_marker = f"heuristic_sft_{args.split}_manifest_build=PASS"
     elif args.manifest_path is not None or args.generation_git_commit is not None:
         parser.error(
             "--manifest-path and --generation-git-commit require --dataset-path"
@@ -687,16 +788,18 @@ def main() -> None:
             sample_count=sample_count,
             top_k=args.top_k,
             max_length=args.max_length,
+            split=args.split,
         )
-        pass_marker = "heuristic_sft_train_preflight=PASS"
+        pass_marker = f"heuristic_sft_{args.split}_preflight=PASS"
     else:
-        payload = build_train_dataset(
+        payload = build_split_dataset(
             output_path=args.output_path,
             sample_count=sample_count,
             top_k=args.top_k,
             max_length=args.max_length,
+            split=args.split,
         )
-        pass_marker = "heuristic_sft_train_dataset_build=PASS"
+        pass_marker = f"heuristic_sft_{args.split}_dataset_build=PASS"
     print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     print(pass_marker)
 

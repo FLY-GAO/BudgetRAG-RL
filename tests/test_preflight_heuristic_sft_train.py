@@ -153,6 +153,37 @@ class HeuristicSFTTrainPreflightTest(unittest.TestCase):
             )
             self.assertFalse((root / "outputs").exists())
 
+    def test_runs_fixed_internal_validation_prefix_with_validation_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _, _, split_manifest_path = self._build_project(root)
+            split_manifest = json.loads(split_manifest_path.read_text(encoding="utf-8"))
+            validation_id = split_manifest["splits"]["validation"]["ids"][0]
+
+            prepared = preflight_module.prepare_preflight_inputs(
+                project_root=root,
+                sample_count=1,
+                split=preflight_module.SFTSplit.VALIDATION,
+            )
+            payload = preflight_module.run_preflight(
+                project_root=root,
+                sample_count=1,
+                top_k=1,
+                split="validation",
+                tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+            )
+
+            self.assertEqual(prepared.split, preflight_module.SFTSplit.VALIDATION)
+            self.assertEqual(prepared.project_split_size, 1)
+            self.assertEqual(prepared.inputs[0].source.sample_id, validation_id)
+            self.assertEqual(
+                prepared.inputs[0].source.split,
+                preflight_module.SFTSplit.VALIDATION,
+            )
+            self.assertEqual(payload["project_split"], "validation")
+            self.assertEqual(payload["project_split_size"], 1)
+            self.assertNotIn("project_train_size", payload)
+
     def test_rejects_split_manifest_drift_before_loading_tokenizer(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -235,6 +266,58 @@ class HeuristicSFTTrainPreflightTest(unittest.TestCase):
                 hashlib.sha256(output_path.read_bytes()).hexdigest(),
             )
             self.assertEqual(list(output_directory.iterdir()), [output_path])
+
+    def test_builds_validation_jsonl_and_manifest_with_strict_split(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            self._build_project(root)
+            output_directory = root / "data/processed/sft"
+            output_directory.mkdir(parents=True)
+            output_relative = Path("data/processed/sft/validation.jsonl")
+
+            dataset_payload = preflight_module.build_split_dataset(
+                project_root=root,
+                output_path=output_relative,
+                sample_count=1,
+                top_k=1,
+                split=preflight_module.SFTSplit.VALIDATION,
+                tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+            )
+            restored = tuple(
+                preflight_module.iter_sft_trajectories_jsonl(
+                    root / output_relative,
+                    expected_split=preflight_module.SFTSplit.VALIDATION,
+                )
+            )
+            manifest_payload = preflight_module.build_split_dataset_manifest(
+                project_root=root,
+                dataset_path=output_relative,
+                manifest_path=Path("data/manifests/sft_validation.json"),
+                generation_git_commit="b" * 40,
+                sample_count=1,
+                top_k=1,
+                split="validation",
+                tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+            )
+
+            self.assertEqual(dataset_payload["project_split"], "validation")
+            self.assertEqual(len(restored), 1)
+            self.assertEqual(
+                restored[0].source.split,
+                preflight_module.SFTSplit.VALIDATION,
+            )
+            self.assertEqual(
+                manifest_payload["sources"]["project_split"],  # type: ignore[index]
+                "validation",
+            )
+            self.assertEqual(
+                manifest_payload["selection"]["method"],  # type: ignore[index]
+                "project_validation_prefix",
+            )
+            self.assertEqual(
+                manifest_payload["selection"]["project_validation_size"],  # type: ignore[index]
+                1,
+            )
 
     def test_existing_output_fails_before_data_or_tokenizer_work(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

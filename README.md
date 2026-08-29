@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0～M4已完成，当前处于M5的SFT训练输入准备阶段。**
+🚧 **开发中：M0～M4已完成，当前处于M5的LoRA SFT工程验证阶段。**
 
-目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。M5已完成Canonical SFT Schema、Assistant-only Loss Mask、启发式轨迹构造、质量过滤、首个169条真实Smoke轨迹JSONL及Manifest，并已流式展开为407个真实Token训练样本；当前准备实现动态Padding Collator。尚未执行LoRA SFT或GRPO，也没有Checkpoint。现有结果仍只用于开发诊断，不是held-out正式结果或最终简历指标。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。M5已完成Canonical SFT Schema、Assistant-only Loss Mask、启发式轨迹构造、质量过滤、首个169条真实Smoke轨迹JSONL及Manifest、流式Token加载和动态Padding。单张24GB RTX 4090上的BF16 LoRA 4K一步更新和固定8项多步过拟合验收均已通过；工程Adapter保存后可无损恢复。尚未扩展正式Train/Internal Validation数据或执行正式SFT，也未开始GRPO。现有结果仍只用于开发诊断，不是held-out正式结果或最终简历指标。
 
 ## 要解决的问题
 
@@ -64,7 +64,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 
 ## 学习与实现方式
 
-本项目采用 learning-by-building：以完成真实、可复现的项目为目标，同时把理解过程视为同等重要的交付。高学习价值的核心逻辑由项目作者参与设计和编写，机械性配置与样板工作可以自动完成；所有实现都按“概念与设计讲解 → 一个最小代码单元 → 测试与调试 → 总结”推进，确保项目作者能够解释并维护 Data、Retriever、Agent、Reward、SFT 与 GRPO 的关键实现。
+本项目采用 learning-by-building：以完成真实、可复现的项目为目标，同时把理解过程视为同等重要的交付。高学习价值的核心逻辑由项目作者参与设计和编写，机械性配置与样板工作可以自动完成；所有实现都按“概念与设计讲解 → 一个内聚工作单元 → 测试与真实验收 → 总结”推进，确保项目作者能够解释并维护 Data、Retriever、Agent、Reward、SFT 与 GRPO 的关键实现。
 
 ## 路线图
 
@@ -77,7 +77,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 已完成 |
 | M4 | Direct / Fixed RAG / Fixed 2-Step / ReAct Baseline | 已完成（Debug阶段验收） |
-| M5 | SFT 数据、动态Padding与 LoRA SFT | 进行中：169条Smoke轨迹已产生407个Token样本，尚未训练 |
+| M5 | SFT 数据、动态Padding与 LoRA SFT | 进行中：小规模多步训练及Adapter恢复通过，尚未正式训练/验证 |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
 | M8 | B0～B7正式对比、Search Cost Sweep、消融与失败分析 | 未开始 |

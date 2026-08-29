@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-30（Asia/Shanghai）
-> **当前里程碑：** M5 SFT Smoke数据已流式展开为真实Token训练样本；准备实现动态Padding Collator
+> **当前里程碑：** M5正式SFT数据双Split预检通过；准备发布Train/Internal Validation数据
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与边界扫描冻结`heuristic_gold_v1`。固定Train前200条真实Tokenizer诊断支持SFT v1采用Top-K=3、最大长度4K；首个真实Smoke JSONL及可提交Manifest已经完成。新流式加载层按JSONL行和动作顺序惰性展开轨迹，复用真实Chat Template生成`input_ids/attention_mask/labels`，保留回溯元数据且不缓存完整Trajectory；真实169条轨迹严格产生407项，Token长度分布与Manifest一致。动态Padding、LoRA显存Smoke Test、正式训练和GRPO仍未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已完成Canonical SFT数据、真实Token流式加载、动态Padding、单卡BF16 LoRA 4K一步闭环，以及固定8项/5次更新的真实梯度累积和Adapter保存恢复；正式数据入口现已支持严格分离的Train/Internal Validation，并完成3,000/500条候选只读预检。当前工程Adapter仅证明训练链路可过拟合且可恢复，不是正式Checkpoint；正式SFT JSONL尚未发布，尚未训练或评估泛化，也未开始GRPO。
 
 ## 2. 已完成事项
 
@@ -164,6 +164,12 @@
 - 在服务器生成首个固定Train前200条真实SFT Smoke Test JSONL：Top-K=3、最大长度4K，200条候选中接受169条Canonical Trajectory，可展开407个Decision Example；100条轨迹搜索1次、69条搜索2次。独立审计确认169行、169个唯一轨迹ID和样本ID、全部来源为Train/`heuristic_gold_v1`/固定数据revision/`react_agent_v1`，逐行内容等于Canonical Serializer结果；文件大小1,553,467字节，SHA256为`67dccf269c212bb4f25bddbd9cc98f259f48503cd750229f39dd53660e3f297e`。这是训练前数据验收，不是SFT效果或Checkpoint。
 - 实现并生成首个SFT数据Manifest：Manifest模式只接受`data/processed/`内现有JSONL和`data/manifests/`内新JSON路径，要求完整40位生成提交；重新验证Raw/Split Manifest与Parquet、重构固定Train前缀，并要求现有169条轨迹与重构结果逐条相等、每行等于Canonical Serializer且以换行结尾后才无覆盖发布。真实Manifest记录200条候选、169条轨迹、407个Decision Example、31条构造拒绝、Tokenizer-only模型用途、数据生成提交`e56ec8e70d16c9a39295aeef3555ab6ba81609e5`及所有来源/产物哈希；文件SHA256为`cdde1bf579ec1c38e5e91974b4ab556520bdaf5749b01ebf5e9fda7830dc06d4`。
 - 实现Canonical JSONL到Token训练样本的惰性加载层：严格Reader一次读取一条轨迹，再按动作顺序展开Decision Example并复用Assistant-only Tokenizer；返回对象直接暴露`input_ids/attention_mask/labels`，同时保存1-based JSONL行号、轨迹ID、样本ID、动作位置和总动作数。加载器不保留完整Trajectory，`to_model_features`返回独立列表供后续Collator使用；Split、最大长度和参数错误严格失败，Tokenization错误补充精确行号/样本/步骤且保留原异常。真实169条轨迹在CPU与固定Qwen Tokenizer下流式产生407项，顺序、唯一性、Loss Mask和Manifest长度统计全部通过。
+- 实现不依赖Trainer的SFT动态Padding Collator：固定右侧补齐，只补到当前Batch最大长度；`input_ids`使用Tokenizer的`pad_token_id`，`attention_mask`补0，`labels`补`-100`。固定Qwen Tokenizer实查为`padding_side=right`、`pad_token_id=151643`和`eos_token_id=151645`，PAD与受监督EOS保持严格区分；输入必须是未Padding且三字段等长的模型特征，空Batch、非法Pad ID、错位字段和预Padding样本均提前拒绝。
+- 完成真实SFT小Batch连接：新增只读Smoke入口，从可追溯Manifest读取JSONL路径、SHA256、固定Qwen revision和4K上限，随后复用流式加载器与Collator。服务器现有数据前4个Decision Example长度为318/1,037/310/1,571，动态组成`[4, 1571]`张量；右侧Padding数量为1,253/534/1,261/0，逐样本监督Token数26/68/22/11保持不变。运行隐藏全部GPU且未加载模型权重。
+- 完成单卡BF16 LoRA 4K一步训练闭环：新增PEFT 0.20.0依赖、版本化Smoke配置和训练入口；配置使用rank 16、alpha 32、dropout 0.05，并显式覆盖Qwen每层Attention的Q/K/V/O与MLP的gate/up/down七类线性层。最长真实3,021 Token样本以无监督右Padding压力补到4,096，在物理GPU 0上完成前向、有限Loss、反向、梯度裁剪和一次AdamW更新；基础权重全部冻结，未保存Checkpoint。
+- 完成固定小子集多步LoRA过拟合与Adapter恢复：新增独立梯度累积核心，用8个真实Decision Example的`loss/8`反向形成一次平均梯度更新，人工Toy模型先验算数学行为。真实Qwen在物理GPU 0执行5次Optimizer更新、共40个微批次，固定子集Eval Loss从0.53636924降至0.01111605；LoRA Adapter事务式保存后释放原模型，重新加载基础模型与Adapter得到完全相同Loss，绝对误差0。输出包含逐步JSONL、resolved config、Summary及约114.25 MiB Safetensors Adapter；这是工程过拟合产物，不是正式Checkpoint。
+- 将原Train专用启发式SFT入口扩展为Train/Internal Validation通用入口：CLI新增`--split train|validation`；两类数据继续只从HotpotQA官方Train中既定项目Split取样，官方Validation仍完整保留为Project Test。Canonical来源字段、staging回读与Manifest重构均按声明Split严格校验，旧Train API和Manifest字段保持兼容。服务器14项定向测试全部通过。
+- 完成正式规模前的双Split只读预检：固定Top-K=3、4K长度下，Train前3,000条候选接受2,483条（82.7667%）、得到5,903个Decision Example；Internal Validation前500条接受411条（82.2%）、得到977个Decision Example。两边接受率、搜索分布和Token长度接近，质量过滤均未因4K超长拒绝；主要构造拒绝原因为无法在Question/已见Observation中找到唯一且有来源的第二Query。本步未写JSONL、Manifest或报告，也未使用GPU。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -248,7 +254,10 @@
 | ReAct Debug预检 | 前10条固定Top-K、动态预算、Prompt和生成上限；CPU预检遍历全部无Gold输入并构造BM25索引与初始Prompt，但不替Agent执行搜索，不读Gold、不加载模型、不创建输出 |
 | ReAct实验输出 | 最后一条动态Rollout结束后才接Gold；预测、三层逐样本指标和Summary先写同父目录隐藏临时目录，预测严格回读且全部成功后才发布最终目录；已有目标不覆盖，故障不留下伪完整实验 |
 | Fixed RAG结果JSONL | 一行一条不含Gold的完整检索/预测结果；严格重建嵌套Observation并核对Question/Query、rank、Evidence ID、答案和Token，文件内ID唯一且配置一致；同目录临时写入并原子替换，损坏行报告准确位置 |
-| SFT | BF16 LoRA；显存紧张时使用 4-bit QLoRA |
+| SFT | 主线使用BF16 LoRA；单卡4K一步训练峰值分配显存约14.6 GiB已通过，4-bit QLoRA仅在后续实测OOM时降级 |
+| SFT LoRA v1候选 | PEFT 0.20.0；Qwen Attention与MLP七类线性层；rank 16、alpha 32、dropout 0.05、无bias；Micro Batch 1、Gradient Accumulation 8、BF16、SDPA和Gradient Checkpointing。一步4K压力与固定小子集5步过拟合均通过，正式配置仍需Internal Validation确认 |
+| SFT梯度累积 | 每项微批次Loss先除以8再反向，累积8项后才裁剪梯度并执行一次Optimizer更新；Toy模型解析测试和真实8项×5步运行均通过 |
+| 工程Adapter边界 | `outputs/training/sft_lora_overfit_v1/`只用于固定8项过拟合、保存和恢复验收；Git状态为dirty且没有Internal Validation，不能视为正式SFT Checkpoint或简历结果 |
 | 第一版完成线 | B0～B7：Direct、Fixed RAG、Fixed 2-Step、ReAct、SFT、Answer-only、Answer+Evidence、Answer+Evidence-Cost；随后完成统一held-out评估与第一版交付 |
 | RL | B5先用Answer-only验证闭环；B6和B7尽量从同一个SFT Checkpoint分别训练，依次比较Answer、Evidence与Search Cost；B8为条件性扩展 |
 | 基础 Reward | Answer + Evidence - Search Cost - Invalid Action |
@@ -274,7 +283,7 @@
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
 - 服务器 GPU：可见4张NVIDIA GeForce RTX 4090（每张24564 MiB），驱动595.71.05；不设最多两张或必须完全空闲的限制。每次运行前检查空闲显存、利用率和已有进程，在满足任务峰值与安全余量的卡中优先选择空闲显存最大者；允许显存充足时共享使用，但不得终止、抢占或干预他人任务；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
-- 服务器 Python/Conda：已创建 `/home/GaoLF/.conda/envs/budgetrag-rl`，其中 Python 3.11.15、pip 26.1.2、`torch 2.11.0+cu128`、`numpy 2.4.6`、`transformers 5.14.1`、`tokenizers 0.22.2`、`safetensors 0.8.0`、`accelerate 1.14.0`、`huggingface-hub 1.28.0`、`datasets 5.0.1` 和 `pyarrow 25.0.1`。非登录 Shell 仍可能解析到系统 Python，执行项目命令前必须显式激活环境或使用 `conda run -n budgetrag-rl`；
+- 服务器 Python/Conda：已创建 `/home/GaoLF/.conda/envs/budgetrag-rl`，其中 Python 3.11.15、pip 26.1.2、`torch 2.11.0+cu128`、`numpy 2.4.6`、`transformers 5.14.1`、`tokenizers 0.22.2`、`safetensors 0.8.0`、`accelerate 1.14.0`、`peft 0.20.0`、`huggingface-hub 1.28.0`、`datasets 5.0.1` 和 `pyarrow 25.0.1`。非登录 Shell 仍可能解析到系统 Python，执行项目命令前必须显式激活环境或使用 `conda run -n budgetrag-rl`；
 - 服务器工具：Git 2.34.1、`tmux` 和 `screen` 可用；未发现 Slurm 命令；
 - 服务器网络：GitHub HTTPS 能返回状态，但完整请求在 10 秒检查窗口内超时；服务器直连 GitHub 的 SSH fetch 未正常返回，当前可通过本地 Git bundle 完成安全同步；
 - 本机可见 GPU：NVIDIA GeForce RTX 5060 Laptop GPU，8151 MiB，驱动 582.05；不作为正式训练资源；
@@ -290,20 +299,26 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**实现SFT动态Padding Collator。**
+**发布并审计第一版正式Train与Internal Validation启发式SFT数据。**
 
-同一Batch内的Decision Example长度不同，PyTorch Tensor必须是规则矩形。下一步实现不依赖Trainer的最小Collator：把`input_ids`补到当前Batch最大长度，补充值使用Tokenizer的`pad_token_id`；`attention_mask`补0；`labels`补`-100`，保证Padding不参与Loss。先明确Qwen应采用左补还是右补，再用不等长Fake样本验证原Token不被移动错误、监督数量不变、空Batch和非法Pad ID严格失败；仍不加载模型或启动LoRA。
+按已通过的3,000/500候选配置，分别无覆盖发布Train和Internal Validation Canonical JSONL，严格回读后生成可追踪Manifest；再审计两个文件的Split无交集、统计、哈希、Canonical序列化及无staging残留。训练数据本体保持Git忽略，只提交Manifest与代码。
 
 ## 8. 接下来三到五项任务
 
-1. 实现SFT动态Padding Collator及不等长Batch边界测试；
-2. 用真实数据抽取一个小Batch，核对Tensor形状、Padding位置和监督Token数；
-3. 创建最小LoRA依赖与Smoke配置，明确可训练模块、Batch和梯度累积；
-4. 在单张24GB RTX 4090上验证4K Token前向/反向和峰值显存；
-5. 根据Smoke Test结果确定第一版LoRA配置与更大规模SFT数据生成计划。
+1. 生成并审计第一版正式Train/Validation Canonical JSONL及Manifest；
+2. 根据实际Decision Example数量冻结正式LoRA训练配置与评估频率；
+3. 运行小规模端到端正式配置Smoke，再启动LoRA SFT；
+4. 在Internal Validation上评估Action合法率、Loss和完整Agent行为，决定是否扩大数据或调整配置。
 
 ## 9. 最近一次测试或实验结果
 
+- 双Split入口在服务器隐藏GPU条件下通过14/14项定向测试和完整回归323/323，`pip check`无损坏依赖；新增测试确认Internal Validation固定前缀、`SFTSource.split=validation`、Validation JSONL严格回读和Manifest的`project_validation_prefix`来源。真实只读预检中，Train 3,000条接受2,483条、拒绝517条，接受轨迹含1次/2次Search各1,546/937条，共5,903个Decision Example；Token min/mean/P50/P90/max为296/958.0112/966/1,879/4,074。Internal Validation 500条接受411条、拒绝89条，1次/2次Search各256/155条，共977个Decision Example；Token min/mean/P50/P90/max为296/951.5107/962/1,813/3,511。两边质量拒绝均为0；本步未写训练数据、Manifest或报告，未使用GPU。
+- 固定8项真实Decision Example多步LoRA过拟合在物理GPU 0完成：序列长度310～2,826，监督Token 11～97；5次Optimizer更新各累积8个微批次，共40次前向/反向。Mean Train Loss依次为0.53636924、0.24252210、0.06687077、0.03323204、0.02722838；固定子集Eval Loss由0.53636924降至0.01111605。保存约119,801,528字节的`adapter_model.safetensors`后释放模型，再加载基础模型+Adapter得到0.01111605，恢复绝对误差0，输出`lora_overfit_training=PASS`和`adapter_reload=PASS`。峰值allocated/reserved显存12.222/14.896 GiB；5行日志、配置、Summary、Adapter文件哈希和无staging残留独立审计通过，GPU 0运行后恢复空闲。Summary明确记录Git提交`cd712ea`且`dirty=true`，结果不是正式Checkpoint或泛化指标。
+- 梯度累积核心新增3项定向测试：Toy模型用Loss 4/16验证平均Loss 10、平均梯度-6和一次SGD更新到0.6；固定Loss评价会恢复模型原训练模式；空批次和无监督批次严格失败。服务器隐藏GPU定向`3/3`、完整回归`321/321`通过。
+- 单卡BF16 LoRA 4K一步Smoke在运行前重新检查四卡，物理GPU 0/1/3均空闲约24,079 MiB，GPU 2有他人任务，最终选择物理GPU 0并映射为逻辑`cuda:0`。最长真实样本3,021 Token、69个监督Token，以无监督Padding压力补到4,096；Qwen 3,115,872,256总参数中29,933,568个LoRA参数可训练，占0.960680%。Loss为0.46410868，梯度裁剪前范数5.04788542，252个参数张量有非零梯度，AdamW确认修改`layers.0.self_attn.q_proj.lora_B`。峰值allocated/reserved显存14.595/15.768 GiB，初始空闲23.133 GiB；输出`lora_sft_smoke_test=PASS`。Editable项目元数据更新后服务器隐藏GPU完整回归`318/318`和`pip check`均通过，运行结束GPU 0显存恢复为空闲状态。这是一步训练工程验收，不是SFT效果，未保存Checkpoint。
+- PEFT依赖与LoRA无GPU预检通过：PyPI/官方文档核对当前PEFT为0.20.0，服务器dry-run确认不会改变现有PyTorch/Transformers/Accelerate；安装后`pip check`无损坏依赖。配置/数据Manifest/JSONL SHA256、固定模型revision、真实Qwen Tokenizer、最长样本、4K压力Padding和LoRA参数均通过，输出`lora_sft_preflight=PASS`；预检未加载模型或使用GPU。
+- 真实SFT Batch Smoke Test在服务器隐藏全部GPU并开启Hugging Face离线模式完成：数据JSONL SHA256与Manifest一致，固定`Qwen2Tokenizer`从前两条Canonical轨迹依次展开4个Decision Example，样本/步骤为两个`1/2`。原长度318/1,037/310/1,571动态补为`[4, 1571]`，右侧Padding 1,253/534/1,261/0；监督Token数26/68/22/11及所有原始Token前缀保持不变，输出`sft_real_batch_smoke_test=PASS`。脚本编译通过，服务器完整回归`318/318`通过，`pip check`无损坏依赖；没有加载模型权重、使用GPU、写输出或产生训练指标。
+- SFT动态Padding Collator新增4项定向测试：两个长度3/5的Fake样本组成`[2, 5]`张量，短样本只在右侧补Qwen PAD/0/`-100`，原Token位置和逐样本监督Token数保持不变；空Batch、非法Pad ID、字段错位和已Padding输入均严格失败。服务器隐藏GPU定向`4/4`、完整回归`318/318`通过，`pip check`无损坏依赖。固定revision真实Tokenizer只读确认`padding_side=right`、`pad_token_id=151643`、`eos_token_id=151645`；本步未读取真实SFT JSONL、加载模型权重、使用GPU或产生训练指标。
 - SFT流式加载层新增4项定向测试：两条轨迹按“文件行→动作位置”稳定展开为4项；迭代器创建时不调用Tokenizer，首次`next()`才处理一项；Assistant-only Labels与模型字段正确且返回副本不污染事实对象；Split错接、非法参数和超长样本精确失败。服务器隐藏GPU全量回归`314/314`通过，`pip check`无损坏依赖。真实Qwen Tokenizer在5.46秒、峰值875,128KiB下把169条轨迹流式展开为407项，步骤1/2/3分别为169/169/69项；Token长度min/mean/max为300/974.1007/3,021，与Manifest完全一致，监督Token长度min/mean/max为10/49.6241/182。全部Example ID唯一，行/步骤连续，Mask与Labels不变量通过；没有加载模型权重、使用GPU、写输出或产生训练效果。
 - SFT Manifest入口新增4项定向测试：只有重构轨迹逐条等于现有JSONL时才发布Manifest；候选前缀不一致不留产物；已有Manifest在数据/Tokenizer工作前拒绝覆盖；数据/Manifest路径和完整Git SHA边界严格检查。服务器隐藏GPU全量回归`310/310`通过，`pip check`无损坏依赖，CLI新参数检查通过。真实Manifest生成重新处理200条候选并再次得到169条轨迹/407个Decision Example，耗时11.28秒、峰值RSS 2,264,036KiB；独立审计核对JSONL、Raw/Split Manifest哈希、统计、完整生成提交和末尾换行，Manifest为2,329字节，SHA256为`cdde1bf579ec1c38e5e91974b4ab556520bdaf5749b01ebf5e9fda7830dc06d4`，无staging残留。该结果是数据追溯验收，不是模型效果。
 - 服务器在提交`e56ec8e`上隐藏GPU运行受控生成入口，使用固定Train前200条候选、Top-K=3和4K产生`data/processed/sft/heuristic_gold_v1/train_first200_top3_4k.jsonl`。200条中接受169条，构造拒绝31条、质量拒绝0条；100条为一次Search、69条为两次Search，分别展开2或3个动作监督，共407个Decision Example，Token最大3,021。生成耗时12.05秒、峰值RSS 2,314,376KiB。独立读取流程再次验证169行、Train Split、169个唯一轨迹/样本ID、固定builder/data revision/prompt version、Canonical逐行一致性和搜索分布；文件大小1,553,467字节，SHA256为`67dccf269c212bb4f25bddbd9cc98f259f48503cd750229f39dd53660e3f297e`，目录无staging残留，服务器`git status --short`为空。该结果仅证明数据生产链路通过，不是模型训练效果。
@@ -551,6 +566,16 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `tests/test_sft_tokenization.py`：Loss Mask、EOS后模板Token、超长拒绝、模板漂移、EOS边界和Tokenizer返回类型测试。
 - `src/budgetrag/training/sft_dataset.py`：严格流式组合JSONL读取、逐动作展开和Tokenization，保留定位元数据并提供未Padding模型字段副本。
 - `tests/test_sft_dataset.py`：轨迹/动作顺序、惰性读取、Assistant-only Labels、字段副本、Split/参数和带位置失败测试。
+- `src/budgetrag/training/sft_collator.py`：按当前Batch最大长度执行右侧动态Padding，分别使用Tokenizer PAD、Attention 0和Label `-100`。
+- `tests/test_sft_collator.py`：不等长样本、监督数量、空Batch、Pad ID和字段对齐边界测试。
+- `scripts/smoke_test_sft_batch.py`：从真实SFT Manifest和JSONL连接流式加载、Qwen Tokenizer与Collator的无模型只读验收入口。
+- `configs/training/sft_lora_smoke_v1.json`：单卡BF16 LoRA 4K Smoke的模型、数据、Adapter、优化和无Checkpoint约束。
+- `scripts/smoke_test_lora_sft.py`：严格预检后使用最长真实SFT样本执行一次LoRA前向、反向、梯度裁剪和参数更新，并记录峰值显存。
+- `src/budgetrag/training/lora_trainer.py`：可独立测试的平均梯度累积、单次Optimizer更新和固定批次Eval Loss核心。
+- `tests/test_lora_trainer.py`：用可人工计算的Toy模型验证Loss缩放、平均梯度、一次更新、评价模式和错误边界。
+- `configs/training/sft_lora_overfit_v1.json`：固定8项、累积8项、5次Optimizer更新和事务输出目录的工程过拟合配置。
+- `scripts/run_sft_lora_overfit.py`：真实小子集多步训练、JSONL日志、Adapter保存、释放后重新加载、Loss一致性和目录级发布入口。
+- 服务器`outputs/training/sft_lora_overfit_v1/`：工程过拟合Adapter、逐步日志、resolved config与Summary；Git忽略且不是正式SFT Checkpoint。
 - `src/budgetrag/training/sft_quality.py`：Canonical启发式轨迹的Answer/Evidence、Query来源/重复、真实Token和可配置长度入库过滤，以及结构化拒绝结果。
 - `tests/test_sft_quality.py`：质量通过、答案/证据不匹配、首Query、无来源/重复Query、超长拒绝和模板错误传播测试。
 - `src/budgetrag/training/sft_batch.py`：顺序组合单条构造与质量过滤，一次返回已接受Canonical轨迹及同源轻量Outcome/Summary，并固定SFT v1 Top-K=3、4K默认值。
@@ -815,6 +840,36 @@ PYTHONPATH=src python -m unittest discover -s tests -q
 PYTHONPATH=src python -m unittest tests.test_sft_dataset -v
 ```
 
+当前真实SFT动态Batch无GPU检查命令：
+
+```bash
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/smoke_test_sft_batch.py --batch-size 4
+```
+
+当前LoRA配置与数据无GPU预检命令：
+
+```bash
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/smoke_test_lora_sft.py --validate-only
+```
+
+当前单卡BF16 LoRA 4K一步Smoke命令（物理卡号必须按实时空闲情况选择）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/smoke_test_lora_sft.py
+```
+
+当前多步LoRA过拟合无GPU预检命令（正式输出已存在，重复真实运行会拒绝覆盖）：
+
+```bash
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/run_sft_lora_overfit.py --validate-only
+```
+
+当前多步LoRA过拟合真实命令，仅作已完成运行记录：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/run_sft_lora_overfit.py
+```
+
 当前 HotpotQA 流式样本检查命令：
 
 ```bash
@@ -831,6 +886,13 @@ python -m pip check
 
 ```bash
 CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --sample-count 200 --top-k 3 --max-length 4096
+```
+
+当前正式规模Train/Internal Validation只读预检命令（均已运行，不使用GPU、不写数据）：
+
+```bash
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --split train --sample-count 3000 --top-k 3 --max-length 4096
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --split validation --sample-count 500 --top-k 3 --max-length 4096
 ```
 
 当前首个真实Train SFT Smoke Test生成命令（目标已存在，入口会拒绝覆盖；仅作运行记录）：

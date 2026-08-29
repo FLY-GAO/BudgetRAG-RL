@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "run_name": "sft_lora_smoke_v1",
+  "model": {
+    "model_id": "Qwen/Qwen2.5-3B-Instruct",
+    "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "dtype": "bfloat16",
+    "attention_implementation": "sdpa",
+    "gradient_checkpointing": true
+  },
+  "data": {
+    "manifest_path": "data/manifests/sft_heuristic_gold_v1_train_first200_top3_4k.json",
+    "max_length": 4096,
+    "micro_batch_size": 1,
+    "stress_sequence_length": 4096
+  },
+  "lora": {
+    "rank": 16,
+    "alpha": 32,
+    "dropout": 0.05,
+    "bias": "none",
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "optimization": {
+    "learning_rate": 0.0002,
+    "weight_decay": 0.0,
+    "gradient_accumulation_steps": 8,
+    "max_grad_norm": 1.0,
+    "seed": 42
+  },
+  "smoke": {
+    "optimizer_steps": 1,
+    "save_checkpoint": false
+  }
+}
