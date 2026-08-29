@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-29（Asia/Shanghai）
-> **当前里程碑：** M5第二Query候选及可见来源证明已实现；准备接入第二次Search
+> **当前里程碑：** M5 `heuristic_gold_v1`单样本一跳/两跳构造闭环已完成；准备实现质量过滤
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与200条边界扫描冻结`heuristic_gold_v1`。单样本构造器现已完成一次Search充分/拒绝路径，以及从Question、已见Observation标题或句子提取完整缺失标题的第二Query候选；每个候选保存精确字符区间、轨迹步骤和可选Evidence ID，未完整出现的隐藏标题标记为`ungrounded`。第二次检索、批量轨迹和LoRA训练尚未开始，GRPO也未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与200条边界扫描冻结`heuristic_gold_v1`。单样本构造器已完成一次Search充分Answer、带来源第二Query、第二次Search、合并Evidence后Answer，以及无候选、多候选和两次后仍缺证据的稳定拒绝闭环；成功和失败均保留真实Trajectory与搜索成本。质量过滤、批量轨迹和LoRA训练尚未开始，GRPO也未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -152,6 +152,7 @@
 - 完成启发式失败边界扫描：新增只读脚本按项目Train固定SHA256顺序分别审计前100条Bridge和Comparison，使用原问题BM25 Top-5后再连接Gold评价。Comparison中32条证据不完整，Bridge中77条证据已经完整，直接证明题型不能绑定固定搜索次数。两个Comparison不足案例中，来自Question的`John Cameron Mitchell American actor`可把合并Evidence Coverage补到1.0；`James Cameron nationality`受同名实体干扰后仍为0.5，因此后者必须拒绝，不能注入Gold中的职业/国籍修补Query。本步只读原始Train Parquet，没有使用GPU、模型权重或生成训练文件。
 - 实现`heuristic_gold_v1`一次Search充分分支：构造器复用规范Action Serializer、现有BM25/Environment/Trajectory和Canonical SFT包装，第一次Query严格等于原Question；检索完成后才把Gold `(title, sent_id)` 映射为已见Evidence ID。全部可见时生成`Search→Answer`；不完整时不生成Answer，返回稳定拒绝原因、活动部分轨迹和缺失Gold坐标。Gold顺序/重复不改变引用与轨迹ID，隐藏Gold变化不改变第一次Search或Observation。
 - 实现第二Query候选及来源证明：只对一次原问题Search后缺失的唯一Gold标题寻找完整字面形式，按Question、Observation标题、Observation句子的顺序选择首次可见位置；候选Query严格等于该可见文本切片，并保存source kind、`start/end`、轨迹步骤、文档排名/标题及句子Evidence ID。仅出现部分别名或完全不可见的隐藏标题不做猜测，进入`ungrounded_missing_titles`；本步不调用第二次Retriever。
+- 实现第二次Search与两跳Canonical闭环：构造结果始终携带同一SFTSource；恰好一个有来源候选时复用现有Environment真实执行第二次Search，合并全部Observation的Evidence映射并重新做Gold后连接。全部覆盖才生成Answer和Canonical轨迹；无候选、多候选或两次后仍缺证据分别返回稳定拒绝原因。v1搜索预算固定为2，失败的第二次Search仍保留在活动Trajectory中并计入真实成本。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -195,6 +196,7 @@
 | `heuristic_gold_v1` | 先用原问题Search；离线Gold后连接判断可见Evidence，充分则立即Answer。证据不足时第二Query的实体/关系必须来自Question或已见Observation；第二次检索补齐Gold后才能Answer。无法构造无泄漏Query、两次后仍不完整、动作/引用/2K检查失败均拒绝，不用隐藏Gold修补；v1最多两次Search |
 | 启发式构造结果 | 成功和拒绝都保留真实执行的Trajectory。成功结果必须包含同一Canonical SFT Trajectory；原问题检索证据不足时保持活动的一步轨迹，并显式保存`incomplete_evidence_after_original_query`及缺失Gold坐标，供第二Query分支和批量统计复用 |
 | 第二Query候选 | v1只接受缺失Gold标题的完整字面形式，并且Query必须逐字等于Question或已见Observation中的可定位字符切片；保存来源类型、字符区间、步骤和可选Evidence ID。完整标题未出现时标记ungrounded，不用别名推断或隐藏Gold补全。来源合法与检索成功分开验收 |
+| 第二次Search | 只在恰好一个grounded候选时执行；无候选/多候选不猜测。第二次Search后合并两次Observation，再按完整Gold坐标验收；覆盖完整才Answer，否则以`incomplete_evidence_after_second_query`拒绝并保留两次Search。`heuristic_gold_v1`固定总搜索预算2 |
 | Agent Prompt | 固定英文System消息声明严格Search/Answer JSON协议；User消息由活动Trajectory确定性生成，只含Question、预算、历史Query和真实可见Evidence；不可引用`doc_id`不进入Prompt，句子显式标记`evidence_id=`并要求完整复制；不暴露Gold标签，终止轨迹不再渲染下一步 |
 | Qwen生成接口 | 固定Qwen2.5-3B-Instruct revision，BF16单设备离线加载；同一模型实例供多步复用，贪心生成且不修补原始输出；返回输入/生成Token计数，物理卡在进程启动时选择，类内只使用逻辑设备 |
 | 多步Agent Runner | 只接受干净初始Trajectory；每步执行Prompt→Generate→M3 Step→Append，Environment终止后不再生成；独立`max_steps`只作为Runner保护性截停并与Environment终止分开记录，Token按每轮完整Prompt与新增输出累计 |
@@ -265,20 +267,22 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**把有可见来源的第二Query候选接入第二次Search，并只在合并Observation覆盖全部Gold时生成Answer。**
+**实现单条Canonical SFT轨迹的统一质量过滤，验收答案、引用证据、Query来源和2K Token边界。**
 
-下一步复用第一次Search留下的活动Trajectory，对一个有来源证明的候选执行第二次Search；两次Observation合并后再做Gold后连接。证据完整才生成Answer和Canonical轨迹；候选为空、候选不唯一或第二次检索仍不完整时返回新的稳定拒绝原因。本步仍不生成批量JSONL或开始LoRA训练。
+下一步只对已经接受的Canonical轨迹做最终入库前检查：Gold Answer/Evidence必须满分，所有Search Query必须通过可见来源规则，每个Decision Example使用真实Qwen Tokenizer后都不超过2K且存在有效Assistant监督Token。先返回结构化通过/拒绝结果，不同时实现批量JSONL或开始LoRA训练。
 
 ## 8. 接下来三到五项任务
 
-1. 把唯一合法候选接入第二次Search，并在补齐Gold后生成两跳Canonical轨迹；
-2. 固定无候选、多候选和两次后证据不足的拒绝原因；
-3. 实现Gold后连接质量过滤和批量汇总统计；
-4. 为Canonical SFT轨迹增加批量JSONL文件层；
+1. 实现并测试Canonical轨迹的Answer/Evidence/Query来源/2K质量过滤；
+2. 为单样本构造与质量过滤增加批量汇总统计；
+3. 为Canonical SFT轨迹增加批量JSONL文件层；
+4. 在固定Train顺序上预检接受率和各拒绝原因；
 5. 只在构造与过滤规则稳定后生成第一批200～500条Smoke Test轨迹。
 
 ## 9. 最近一次测试或实验结果
 
+- 第二次Search新增5项定向测试：唯一grounded候选补齐证据后形成`SEARCHED→SEARCHED→ANSWERED`；两次后仍缺证据保留2次Search并拒绝；无候选和多候选均不执行第二次检索；阶段间Gold错配及非2次预算被拒绝。构造器共15项定向测试通过，服务器隐藏GPU完整回归`279/279`通过，`pip check`无损坏依赖。
+- 真实Train两类结局通过：Bridge样本`5ab381b155429969a97a816b`依次使用原问题与`Morehead, Kentucky`，2次Search后回答`US 60`，Canonical严格往返且展开3个Decision Example；Comparison样本`5ab298f6554299194fa9342a`使用原问题与`James Cameron`后仍缺`(James Cameron, 0)`，以`incomplete_evidence_after_second_query`拒绝，保留2次Search、剩余预算0且不生成Answer。输出`real_second_search_builder=PASS`，没有使用GPU或写训练数据。
 - 第二Query候选新增5项定向测试：Question完整实体产生精确span；Bridge实体可从已见Observation句子产生并追溯Evidence ID；完全隐藏标题进入ungrounded；部分别名不会被误当完整标题；已接受结果不能再次派生候选。`heuristic_builder`共10项定向测试通过，服务器隐藏GPU完整回归`274/274`通过，`pip check`无损坏依赖。
 - 真实Train边界样本验证通过：Comparison样本`5ab298f6554299194fa9342a`从Question字符切片得到`James Cameron`；Bridge样本`5ab381b155429969a97a816b`从Zilpo Road的已见句子得到`Morehead, Kentucky`，来源为step 1、Evidence ID `hpqa:v1:baac9e4ecdf00d147272:sent:1`。两者span均严格往返，输出`real_second_query_candidate_derivation=PASS`；本步没有执行第二次BM25、使用GPU或写训练数据。
 - `heuristic_gold_v1`一次Search分支新增5项定向测试：证据充分时构造`SEARCHED→ANSWERED`并包装Canonical轨迹；只引用可见Gold句子；Gold乱序/重复得到稳定引用；Top-K不足时返回活动部分轨迹、缺失坐标和稳定拒绝原因；替换隐藏Gold不会改变第一次Search/Observation；错误builder和非法Gold坐标被拒绝。服务器隐藏GPU运行完整回归`269/269`通过，`pip check`无损坏依赖。
@@ -510,8 +514,8 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `tests/test_sft_examples.py`：前缀长度、可见信息边界、目标序列化、来源继承、确定性、零搜索和非法位置测试。
 - `src/budgetrag/training/sft_tokenization.py`：真实Chat Template前缀差分、2K边界、Action+EOS监督和Assistant-only Labels构造。
 - `tests/test_sft_tokenization.py`：Loss Mask、EOS后模板Token、超长拒绝、模板漂移、EOS边界和Tokenizer返回类型测试。
-- `src/budgetrag/training/heuristic_builder.py`：`heuristic_gold_v1`原问题Search、Gold后连接、一次Search充分Answer、显式拒绝，以及带字符span/步骤/Evidence来源的第二Query候选。
-- `tests/test_heuristic_builder.py`：一次Search成功/拒绝、可见Evidence引用、首次检索信息隔离、Question/Observation候选来源、ungrounded和输入边界测试。
+- `src/budgetrag/training/heuristic_builder.py`：`heuristic_gold_v1`原问题Search、Gold后连接、一次/两次Search成功路径、带span/步骤/Evidence来源的第二Query候选及稳定拒绝结果。
+- `tests/test_heuristic_builder.py`：一次/两次Search成功与失败、Evidence合并、首次检索隔离、Question/Observation候选来源、无/多候选、ungrounded和预算边界测试。
 - `scripts/run_react_debug_baseline.py`：ReAct配置/Manifest/无Gold输入准备、逐题预检、单Generator动态批量、Gold后连接评价和目录级事务输出的统一入口。
 - `tests/test_react_baseline.py`：ReAct立即Answer、搜索后Answer、重复搜索、非法动作、预算耗尽和公平配置边界的Fake测试。
 - `tests/test_react_jsonl.py`：ReAct成功/失败/超预算结果恢复往返、schema/类型/Evidence ID/终止原因/冗余字段篡改，以及原子失败安全、损坏行、重复样本和混合配置测试。

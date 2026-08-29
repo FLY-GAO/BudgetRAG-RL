@@ -26,6 +26,11 @@ class HeuristicRejectionReason(StrEnum):
     INCOMPLETE_EVIDENCE_AFTER_ORIGINAL_QUERY = (
         "incomplete_evidence_after_original_query"
     )
+    NO_GROUNDED_SECOND_QUERY = "no_grounded_second_query"
+    MULTIPLE_GROUNDED_SECOND_QUERIES = "multiple_grounded_second_queries"
+    INCOMPLETE_EVIDENCE_AFTER_SECOND_QUERY = (
+        "incomplete_evidence_after_second_query"
+    )
 
 
 class QuerySourceKind(StrEnum):
@@ -163,14 +168,19 @@ class HeuristicBuildResult:
     和缺失Gold坐标，便于后续生成第二Query或统计失败原因。
     """
 
+    source: SFTSource
     trajectory: Trajectory
     canonical_trajectory: CanonicalSFTTrajectory | None
     rejection_reason: HeuristicRejectionReason | None
     missing_gold_evidence: tuple[EvidenceId, ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.source, SFTSource):
+            raise TypeError("source must be an SFTSource.")
         if not isinstance(self.trajectory, Trajectory):
             raise TypeError("trajectory must be a Trajectory.")
+        if self.source.sample_id != self.trajectory.sample_id:
+            raise ValueError("source.sample_id must match trajectory.sample_id.")
         accepted = self.canonical_trajectory is not None
         rejected = self.rejection_reason is not None
         if accepted == rejected:
@@ -179,6 +189,8 @@ class HeuristicBuildResult:
         if accepted:
             if self.missing_gold_evidence:
                 raise ValueError("accepted result must not have missing evidence.")
+            if self.canonical_trajectory.source != self.source:
+                raise ValueError("canonical source must match result source.")
             if self.canonical_trajectory.trajectory != self.trajectory:
                 raise ValueError("canonical trajectory must match result trajectory.")
         else:
@@ -190,6 +202,17 @@ class HeuristicBuildResult:
                 raise ValueError("rejected result must record missing evidence.")
             if self.trajectory.is_terminated:
                 raise ValueError("rejected partial trajectory must remain active.")
+
+            one_search_reasons = {
+                HeuristicRejectionReason.INCOMPLETE_EVIDENCE_AFTER_ORIGINAL_QUERY,
+                HeuristicRejectionReason.NO_GROUNDED_SECOND_QUERY,
+                HeuristicRejectionReason.MULTIPLE_GROUNDED_SECOND_QUERIES,
+            }
+            expected_steps = 1 if self.rejection_reason in one_search_reasons else 2
+            if len(self.trajectory.steps) != expected_steps:
+                raise ValueError(
+                    "rejection reason does not match the number of Search steps."
+                )
 
     @property
     def is_accepted(self) -> bool:
@@ -234,6 +257,26 @@ def _visible_evidence_lookup(
             if coordinate in lookup:
                 raise ValueError(f"duplicate visible evidence coordinate: {coordinate}")
             lookup[coordinate] = sentence.evidence_id
+    return lookup
+
+
+def _trajectory_visible_evidence_lookup(
+    trajectory: Trajectory,
+) -> dict[EvidenceId, str]:
+    """合并轨迹中所有Search Observation的可见Evidence映射。"""
+    lookup: dict[EvidenceId, str] = {}
+    for step in trajectory.steps:
+        if step.observation is None:
+            continue
+        for coordinate, evidence_id in _visible_evidence_lookup(
+            step.observation
+        ).items():
+            existing = lookup.get(coordinate)
+            if existing is not None and existing != evidence_id:
+                raise ValueError(
+                    f"evidence coordinate maps to conflicting IDs: {coordinate}"
+                )
+            lookup[coordinate] = evidence_id
     return lookup
 
 
@@ -371,8 +414,8 @@ def build_one_search_sufficient_trajectory(
         raise ValueError(f"source.builder must be {HEURISTIC_BUILDER_NAME}.")
     if isinstance(max_search_calls, bool) or not isinstance(max_search_calls, int):
         raise TypeError("max_search_calls must be an integer.")
-    if max_search_calls <= 0:
-        raise ValueError("max_search_calls must be positive.")
+    if max_search_calls != 2:
+        raise ValueError("heuristic_gold_v1 requires max_search_calls=2.")
     normalized_gold = _normalize_gold_evidence(gold_evidence)
 
     trajectory = Trajectory(
@@ -401,6 +444,7 @@ def build_one_search_sufficient_trajectory(
     )
     if missing:
         return HeuristicBuildResult(
+            source=source,
             trajectory=trajectory,
             canonical_trajectory=None,
             rejection_reason=(
@@ -427,6 +471,117 @@ def build_one_search_sufficient_trajectory(
     trajectory = trajectory.append(answer_step)
     canonical = CanonicalSFTTrajectory(source=source, trajectory=trajectory)
     return HeuristicBuildResult(
+        source=source,
+        trajectory=trajectory,
+        canonical_trajectory=canonical,
+        rejection_reason=None,
+    )
+
+
+def continue_with_second_search(
+    *,
+    result: HeuristicBuildResult,
+    gold_answer: str,
+    gold_evidence: Iterable[EvidenceId],
+    index: BM25Index,
+) -> HeuristicBuildResult:
+    """用唯一有来源候选继续第二次Search，并再次执行Gold后连接。
+
+    无候选或多候选时不执行Retriever，保留一次Search轨迹并返回稳定拒绝原因；
+    恰好一个候选时通过现有Environment真实执行第二次Search。只有两次
+    Observation合并后覆盖全部Gold Evidence，才会生成Answer和Canonical轨迹。
+    """
+    if not isinstance(result, HeuristicBuildResult):
+        raise TypeError("result must be a HeuristicBuildResult.")
+    if result.is_accepted:
+        raise ValueError("second Search requires a rejected one-search result.")
+    if (
+        result.rejection_reason
+        != HeuristicRejectionReason.INCOMPLETE_EVIDENCE_AFTER_ORIGINAL_QUERY
+    ):
+        raise ValueError("result is not ready for a second Search.")
+    if not isinstance(index, BM25Index):
+        raise TypeError("index must be a BM25Index.")
+
+    normalized_gold = _normalize_gold_evidence(gold_evidence)
+    first_visible = _trajectory_visible_evidence_lookup(result.trajectory)
+    expected_first_missing = tuple(
+        coordinate
+        for coordinate in normalized_gold
+        if coordinate not in first_visible
+    )
+    if expected_first_missing != result.missing_gold_evidence:
+        raise ValueError("gold_evidence does not match the one-search result.")
+
+    candidate_result = derive_second_query_candidates(result)
+    if not candidate_result.candidates:
+        return HeuristicBuildResult(
+            source=result.source,
+            trajectory=result.trajectory,
+            canonical_trajectory=None,
+            rejection_reason=HeuristicRejectionReason.NO_GROUNDED_SECOND_QUERY,
+            missing_gold_evidence=result.missing_gold_evidence,
+        )
+    if len(candidate_result.candidates) != 1:
+        return HeuristicBuildResult(
+            source=result.source,
+            trajectory=result.trajectory,
+            canonical_trajectory=None,
+            rejection_reason=(
+                HeuristicRejectionReason.MULTIPLE_GROUNDED_SECOND_QUERIES
+            ),
+            missing_gold_evidence=result.missing_gold_evidence,
+        )
+
+    candidate = candidate_result.candidates[0]
+    search_text = serialize_action(SearchAction(candidate.query))
+    search_step = step_from_text(
+        result.trajectory.current_state,
+        search_text,
+        index,
+        top_k=result.trajectory.top_k,
+    )
+    if search_step.outcome != StepOutcome.SEARCHED or search_step.observation is None:
+        raise RuntimeError("canonical grounded second Search unexpectedly failed.")
+    trajectory = result.trajectory.append(search_step)
+
+    visible_lookup = _trajectory_visible_evidence_lookup(trajectory)
+    missing = tuple(
+        coordinate
+        for coordinate in normalized_gold
+        if coordinate not in visible_lookup
+    )
+    if missing:
+        return HeuristicBuildResult(
+            source=result.source,
+            trajectory=trajectory,
+            canonical_trajectory=None,
+            rejection_reason=(
+                HeuristicRejectionReason.INCOMPLETE_EVIDENCE_AFTER_SECOND_QUERY
+            ),
+            missing_gold_evidence=missing,
+        )
+
+    cited_evidence = tuple(visible_lookup[item] for item in normalized_gold)
+    answer_text = serialize_action(AnswerAction(gold_answer, cited_evidence))
+    answer_step = step_from_text(
+        trajectory.current_state,
+        answer_text,
+        index,
+        top_k=trajectory.top_k,
+    )
+    if (
+        answer_step.outcome != StepOutcome.ANSWERED
+        or answer_step.next_state.termination_reason != TerminationReason.ANSWERED
+    ):
+        raise RuntimeError("canonical Gold Answer unexpectedly failed.")
+    trajectory = trajectory.append(answer_step)
+    canonical = CanonicalSFTTrajectory(
+        source=result.source,
+        trajectory=trajectory,
+    )
+    return HeuristicBuildResult(
+        source=result.source,
         trajectory=trajectory,
         canonical_trajectory=canonical,
         rejection_reason=None,

@@ -8,6 +8,7 @@ from budgetrag.training.heuristic_builder import (
     HeuristicRejectionReason,
     QuerySourceKind,
     build_one_search_sufficient_trajectory,
+    continue_with_second_search,
     derive_second_query_candidates,
 )
 from budgetrag.training.sft_schema import SFTSource, SFTSplit
@@ -274,6 +275,154 @@ class OneSearchHeuristicBuilderTest(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "require a rejected result"):
             derive_second_query_candidates(accepted)
+
+    def test_second_search_completes_bridge_trajectory(self) -> None:
+        clue = build_document_record(
+            "Zilpo Road",
+            ["The road starts near Morehead, Kentucky."],
+        )
+        bridge = build_document_record(
+            "Morehead, Kentucky",
+            ["Morehead is located along US 60."],
+        )
+        index = BM25Index([clue, bridge])
+        gold = (("Zilpo Road", 0), ("Morehead, Kentucky", 0))
+        first = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question="Which highway is connected to Zilpo Road?",
+            gold_answer="US 60",
+            gold_evidence=gold,
+            index=index,
+            top_k=1,
+        )
+
+        completed = continue_with_second_search(
+            result=first,
+            gold_answer="US 60",
+            gold_evidence=gold,
+            index=index,
+        )
+
+        self.assertTrue(completed.is_accepted)
+        self.assertEqual(
+            [step.outcome for step in completed.trajectory.steps],
+            [StepOutcome.SEARCHED, StepOutcome.SEARCHED, StepOutcome.ANSWERED],
+        )
+        self.assertEqual(
+            completed.trajectory.steps[1].action.query,  # type: ignore[union-attr]
+            "Morehead, Kentucky",
+        )
+        self.assertEqual(completed.trajectory.current_state.search_calls_used, 2)
+        self.assertEqual(
+            completed.trajectory.current_state.remaining_search_budget,
+            0,
+        )
+        self.assertEqual(completed.trajectory.current_state.final_answer, "US 60")
+
+    def test_second_search_failure_preserves_two_real_searches(self) -> None:
+        index = BM25Index([self.alpha, self.distractor])
+        gold = (("Alpha Person", 0), ("Beta Person", 0))
+        first = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question=self.question,
+            gold_answer="scientist",
+            gold_evidence=gold,
+            index=index,
+            top_k=1,
+        )
+
+        rejected = continue_with_second_search(
+            result=first,
+            gold_answer="scientist",
+            gold_evidence=gold,
+            index=index,
+        )
+
+        self.assertFalse(rejected.is_accepted)
+        self.assertEqual(
+            rejected.rejection_reason,
+            HeuristicRejectionReason.INCOMPLETE_EVIDENCE_AFTER_SECOND_QUERY,
+        )
+        self.assertEqual(rejected.missing_gold_evidence, (("Beta Person", 0),))
+        self.assertEqual(len(rejected.trajectory.steps), 2)
+        self.assertEqual(rejected.trajectory.current_state.search_calls_used, 2)
+        self.assertFalse(rejected.trajectory.is_terminated)
+
+    def test_no_grounded_candidate_rejects_without_second_search(self) -> None:
+        gold = (("Secret Person", 0),)
+        first = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question="What profession does Alpha Person have?",
+            gold_answer="scientist",
+            gold_evidence=gold,
+            index=BM25Index([self.alpha]),
+            top_k=1,
+        )
+
+        rejected = continue_with_second_search(
+            result=first,
+            gold_answer="scientist",
+            gold_evidence=gold,
+            index=BM25Index([self.alpha]),
+        )
+
+        self.assertEqual(
+            rejected.rejection_reason,
+            HeuristicRejectionReason.NO_GROUNDED_SECOND_QUERY,
+        )
+        self.assertEqual(len(rejected.trajectory.steps), 1)
+        self.assertEqual(rejected.trajectory.current_state.search_calls_used, 1)
+
+    def test_multiple_grounded_candidates_reject_without_guessing(self) -> None:
+        gold = (("Beta Person", 0), ("Gamma Person", 0))
+        first = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question="How are Beta Person and Gamma Person related to Alpha Person?",
+            gold_answer="unknown",
+            gold_evidence=gold,
+            index=BM25Index([self.alpha]),
+            top_k=1,
+        )
+
+        rejected = continue_with_second_search(
+            result=first,
+            gold_answer="unknown",
+            gold_evidence=gold,
+            index=BM25Index([self.alpha]),
+        )
+
+        self.assertEqual(
+            rejected.rejection_reason,
+            HeuristicRejectionReason.MULTIPLE_GROUNDED_SECOND_QUERIES,
+        )
+        self.assertEqual(len(rejected.trajectory.steps), 1)
+
+    def test_second_search_rejects_changed_gold_and_wrong_budget(self) -> None:
+        index = BM25Index([self.alpha])
+        first = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question=self.question,
+            gold_answer="scientist",
+            gold_evidence=self.gold,
+            index=index,
+            top_k=1,
+        )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            continue_with_second_search(
+                result=first,
+                gold_answer="scientist",
+                gold_evidence=(("Different Person", 0),),
+                index=index,
+            )
+        with self.assertRaisesRegex(ValueError, "requires max_search_calls=2"):
+            build_one_search_sufficient_trajectory(
+                source=self.source,
+                question=self.question,
+                gold_answer="scientist",
+                gold_evidence=self.gold,
+                index=index,
+                max_search_calls=1,
+            )
 
 
 if __name__ == "__main__":
