@@ -20,8 +20,12 @@ from budgetrag.training.sft_quality import (
     SFTQualityRejectionReason,
     filter_heuristic_sft_trajectory,
 )
-from budgetrag.training.sft_schema import SFTSource
+from budgetrag.training.sft_schema import CanonicalSFTTrajectory, SFTSource
 from budgetrag.training.sft_tokenization import ChatTemplateTokenizer
+
+
+SFT_V1_TOP_K = 3
+SFT_V1_MAX_LENGTH = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,14 +236,47 @@ class HeuristicSFTBatchSummary:
         }
 
 
-def summarize_heuristic_sft_batch(
+@dataclass(frozen=True, slots=True)
+class HeuristicSFTBatchResult:
+    """同时保存可落盘轨迹与同一次构造产生的轻量统计。"""
+
+    trajectories: tuple[CanonicalSFTTrajectory, ...]
+    summary: HeuristicSFTBatchSummary
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.trajectories, tuple) or any(
+            not isinstance(item, CanonicalSFTTrajectory)
+            for item in self.trajectories
+        ):
+            raise TypeError(
+                "trajectories must contain CanonicalSFTTrajectory objects."
+            )
+        if not isinstance(self.summary, HeuristicSFTBatchSummary):
+            raise TypeError("summary must be a HeuristicSFTBatchSummary.")
+
+        accepted_sample_ids = tuple(
+            item.sample_id
+            for item in self.summary.outcomes
+            if item.kind == HeuristicSFTOutcomeKind.ACCEPTED
+        )
+        trajectory_sample_ids = tuple(
+            item.source.sample_id for item in self.trajectories
+        )
+        if trajectory_sample_ids != accepted_sample_ids:
+            raise ValueError(
+                "trajectory sample IDs must exactly match accepted outcome "
+                "sample IDs in batch order."
+            )
+
+
+def build_heuristic_sft_batch(
     samples: Iterable[HeuristicSFTBatchInput],
     *,
     tokenizer: ChatTemplateTokenizer,
-    top_k: int = 3,
-    max_length: int = 2048,
-) -> HeuristicSFTBatchSummary:
-    """顺序执行单条构造与质量过滤，并返回可审计的轻量统计。"""
+    top_k: int = SFT_V1_TOP_K,
+    max_length: int = SFT_V1_MAX_LENGTH,
+) -> HeuristicSFTBatchResult:
+    """单次完成构造与过滤，并返回已接受轨迹及同源统计。"""
     if isinstance(samples, (str, bytes)):
         raise TypeError("samples must contain HeuristicSFTBatchInput items.")
     sample_values = tuple(samples)
@@ -255,6 +292,7 @@ def summarize_heuristic_sft_batch(
     if isinstance(max_length, bool) or not isinstance(max_length, int) or max_length <= 0:
         raise ValueError("max_length must be a positive integer.")
 
+    trajectories: list[CanonicalSFTTrajectory] = []
     outcomes: list[HeuristicSFTSampleOutcome] = []
     for sample in sample_values:
         index = BM25Index(sample.documents)
@@ -312,6 +350,7 @@ def summarize_heuristic_sft_batch(
             )
             continue
 
+        trajectories.append(canonical)
         outcomes.append(
             HeuristicSFTSampleOutcome(
                 sample_id=sample.source.sample_id,
@@ -322,4 +361,21 @@ def summarize_heuristic_sft_batch(
             )
         )
 
-    return HeuristicSFTBatchSummary(tuple(outcomes))
+    summary = HeuristicSFTBatchSummary(tuple(outcomes))
+    return HeuristicSFTBatchResult(tuple(trajectories), summary)
+
+
+def summarize_heuristic_sft_batch(
+    samples: Iterable[HeuristicSFTBatchInput],
+    *,
+    tokenizer: ChatTemplateTokenizer,
+    top_k: int = SFT_V1_TOP_K,
+    max_length: int = SFT_V1_MAX_LENGTH,
+) -> HeuristicSFTBatchSummary:
+    """兼容只需统计的调用方，构造逻辑统一委托给完整批量入口。"""
+    return build_heuristic_sft_batch(
+        samples,
+        tokenizer=tokenizer,
+        top_k=top_k,
+        max_length=max_length,
+    ).summary

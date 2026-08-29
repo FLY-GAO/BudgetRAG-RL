@@ -20,6 +20,8 @@ from budgetrag.retrieval.corpus import build_sample_documents
 from budgetrag.training.heuristic_builder import HEURISTIC_BUILDER_NAME
 from budgetrag.training.sft_batch import (
     HeuristicSFTBatchInput,
+    SFT_V1_MAX_LENGTH,
+    SFT_V1_TOP_K,
     summarize_heuristic_sft_batch,
 )
 from budgetrag.training.sft_schema import SFTSource, SFTSplit
@@ -227,8 +229,8 @@ def run_preflight(
     *,
     project_root: Path = PROJECT_ROOT,
     sample_count: int = 10,
-    top_k: int = 3,
-    max_length: int = 2048,
+    top_k: int = SFT_V1_TOP_K,
+    max_length: int = SFT_V1_MAX_LENGTH,
     tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
 ) -> dict[str, object]:
     """加载固定Tokenizer并返回不写磁盘的真实Train批量摘要。"""
@@ -274,8 +276,8 @@ def main() -> None:
     """解析只读预检参数并打印可复核摘要。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sample-count", type=int, default=10)
-    parser.add_argument("--top-k", type=int, default=3)
-    parser.add_argument("--max-length", type=int, default=2048)
+    parser.add_argument("--top-k", type=int, default=SFT_V1_TOP_K)
+    parser.add_argument("--max-length", type=int, default=SFT_V1_MAX_LENGTH)
     args = parser.parse_args()
     if args.sample_count <= 0 or args.top_k <= 0 or args.max_length <= 0:
         parser.error("--sample-count, --top-k and --max-length must be positive")

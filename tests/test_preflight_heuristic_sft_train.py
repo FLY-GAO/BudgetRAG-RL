@@ -134,6 +134,7 @@ class HeuristicSFTTrainPreflightTest(unittest.TestCase):
             self.assertEqual(payload["project_train_size"], 2)
             self.assertEqual(payload["first_sample_id"], train_ids[0])
             self.assertEqual(payload["last_sample_id"], train_ids[1])
+            self.assertEqual(payload["max_length"], 4096)
             self.assertEqual(payload["statistics"]["accepted_count"], 2)  # type: ignore[index]
             self.assertEqual(payload["statistics"]["build_rejected_count"], 0)  # type: ignore[index]
             self.assertFalse(payload["output_written"])

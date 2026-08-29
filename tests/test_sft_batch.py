@@ -6,8 +6,10 @@ from budgetrag.training.heuristic_builder import (
     HeuristicRejectionReason,
 )
 from budgetrag.training.sft_batch import (
+    HeuristicSFTBatchResult,
     HeuristicSFTBatchInput,
     HeuristicSFTOutcomeKind,
+    build_heuristic_sft_batch,
     summarize_heuristic_sft_batch,
 )
 from budgetrag.training.sft_quality import SFTQualityRejectionReason
@@ -136,16 +138,49 @@ class HeuristicSFTBatchTest(unittest.TestCase):
             },
         )
 
+    def test_returns_only_accepted_canonical_trajectories_in_batch_order(self) -> None:
+        result = build_heuristic_sft_batch(
+            self.build_mixed_inputs(),
+            tokenizer=FakeChatTemplateTokenizer(),
+            top_k=1,
+        )
+
+        self.assertEqual(
+            [item.source.sample_id for item in result.trajectories],
+            ["sample-one-search", "sample-two-search"],
+        )
+        self.assertEqual(
+            [item.kind for item in result.summary.outcomes],
+            [
+                HeuristicSFTOutcomeKind.ACCEPTED,
+                HeuristicSFTOutcomeKind.ACCEPTED,
+                HeuristicSFTOutcomeKind.BUILD_REJECTED,
+            ],
+        )
+        self.assertEqual(result.summary.to_payload()["accepted_count"], 2)
+
+    def test_batch_result_rejects_trajectory_and_outcome_mismatch(self) -> None:
+        result = build_heuristic_sft_batch(
+            self.build_mixed_inputs(),
+            tokenizer=FakeChatTemplateTokenizer(),
+            top_k=1,
+        )
+
+        with self.assertRaisesRegex(ValueError, "must exactly match"):
+            HeuristicSFTBatchResult((), result.summary)
+
     def test_records_quality_rejection_separately_from_build_rejection(self) -> None:
         one_search = self.build_mixed_inputs()[0]
 
-        summary = summarize_heuristic_sft_batch(
+        result = build_heuristic_sft_batch(
             (one_search,),
             tokenizer=FakeChatTemplateTokenizer(),
             top_k=1,
             max_length=6,
         )
+        summary = result.summary
 
+        self.assertEqual(result.trajectories, ())
         outcome = summary.outcomes[0]
         self.assertEqual(outcome.kind, HeuristicSFTOutcomeKind.QUALITY_REJECTED)
         self.assertEqual(
