@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-29（Asia/Shanghai）
-> **当前里程碑：** M5 批量构造与质量汇总API已完成；准备固定Train前缀预检
+> **当前里程碑：** M5 固定Train前10条真实Tokenizer只读预检已完成；准备扩到200条
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与200条边界扫描冻结`heuristic_gold_v1`。单样本构造器已完成一次/两次Search正向路径和稳定拒绝闭环；统一质量过滤会独立复查Answer、Evidence、Search Query来源、重复Query和2K Token边界。批量汇总API现已把既有单条构造与过滤顺序组合，分开统计构造拒绝、质量拒绝、一次/两次Search接受数及已接受Decision Example的Token分布，同时只保存轻量逐样本Outcome。真实Train前缀尚未运行，轨迹JSONL和LoRA训练也未开始，GRPO未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与200条边界扫描冻结`heuristic_gold_v1`。单样本构造器、质量过滤与批量汇总API均已完成；新的只读入口已重建并校验项目Train固定顺序，使用真实Qwen Tokenizer对前10条运行Top-K=3、2K预检，接受7条但已有1条因超长被拒绝。该10条结果只证明真实链路可运行，尚不足以冻结批量参数。轨迹JSONL和LoRA训练仍未开始，GRPO未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -155,6 +155,7 @@
 - 实现第二次Search与两跳Canonical闭环：构造结果始终携带同一SFTSource；恰好一个有来源候选时复用现有Environment真实执行第二次Search，合并全部Observation的Evidence映射并重新做Gold后连接。全部覆盖才生成Answer和Canonical轨迹；无候选、多候选或两次后仍缺证据分别返回稳定拒绝原因。v1搜索预算固定为2，失败的第二次Search仍保留在活动Trajectory中并计入真实成本。
 - 实现Canonical SFT统一质量过滤：对构造成功轨迹独立重算Answer EM/F1与Citation Evidence EM/F1，要求Answer和Evidence均精确匹配Gold；首个Search必须等于原问题，后续Query必须可逐字定位到Question或此前Observation且不得重复。每个Decision Example继续复用真实Chat Template生成Assistant-only Labels；超过2K返回结构化`example_too_long`，模板前缀/EOS等协议错误不会被误吞为数据拒绝。真实Bridge样本证明Top-K=5会产生2,993 Token超长样本，而Top-K=3最长1,819 Token并通过；该单例支持v1先采用Top-K=3，但仍需批量统计验证。
 - 实现启发式SFT纯批量汇总层：每题显式接收来源、Question、Gold标签和独立候选文档，按固定顺序执行一次Search构造、必要时第二次Search、再执行质量过滤。轻量Outcome区分`accepted/build_rejected/quality_rejected`，保留实际Search Calls、完整Decision Example数和已完成Token长度；批次摘要给出接受率、构造/质量拒绝原因、一次/两次Search接受数，以及已接受样本Token长度的min/mean/P50/P90/max。构造拒绝不伪装成质量失败，模板协议错误也不会被批处理吞掉；本步没有读取真实Train或写JSONL。
+- 实现固定Train前缀只读预检入口：校验Raw/Split Manifest及Parquet大小和SHA256，使用M1固定哈希规则重建85,247条项目Train顺序，排除Debug、Internal Validation和项目Test后读取首N条；固定Qwen2.5-3B-Instruct revision、`react_agent_v1`、Top-K=3和2K上限，只加载真实Tokenizer并调用既有批量汇总。前10条接受7条，其中5条一次Search、2条两次Search；2条构造拒绝、1条因超长质量拒绝。预检前后`outputs/`文件数均为53，没有写轨迹或训练样本。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -202,6 +203,7 @@
 | SFT质量过滤 | 构造成功不等于允许训练；入库前独立要求Answer EM=1、Citation Evidence EM=1、首Query等于原问题、后续Query有可见来源且不重复，并用固定Qwen Chat Template检查Assistant监督和2K上限。只有预期的超长样本转为结构化拒绝，模板/API协议错误必须让流程失败 |
 | SFT v1 Retriever Top-K | 第一版批量预检先使用Top-K=3：真实两跳Bridge样本在K=5时最后一个Decision Example为2,993 Token，在K=3时最长1,819 Token并通过2K门槛。该决定是单例工程依据，不是数据集统计；批量接受率和检索覆盖仍需验证 |
 | SFT批量汇总 | 批量层只组合已有单条构造器和质量过滤器，不复制规则；构造拒绝与质量拒绝分开计数，已接受样本再按实际1/2次Search和Decision Example Token分布汇总。轻量Outcome不重复持有完整Trajectory；当前只返回内存对象，不写训练JSONL |
+| SFT Train只读预检 | 项目Train顺序由官方Train ID按M1固定SHA256规则重建，并逐Split核对Manifest数量与ID哈希；数据文件先核对大小和SHA256。固定Qwen revision、Top-K=3、2K，只加载Tokenizer并打印内存摘要，不写JSONL。前10条结果用于链路验收，不作为最终参数或数据集统计结论 |
 | Agent Prompt | 固定英文System消息声明严格Search/Answer JSON协议；User消息由活动Trajectory确定性生成，只含Question、预算、历史Query和真实可见Evidence；不可引用`doc_id`不进入Prompt，句子显式标记`evidence_id=`并要求完整复制；不暴露Gold标签，终止轨迹不再渲染下一步 |
 | Qwen生成接口 | 固定Qwen2.5-3B-Instruct revision，BF16单设备离线加载；同一模型实例供多步复用，贪心生成且不修补原始输出；返回输入/生成Token计数，物理卡在进程启动时选择，类内只使用逻辑设备 |
 | 多步Agent Runner | 只接受干净初始Trajectory；每步执行Prompt→Generate→M3 Step→Append，Environment终止后不再生成；独立`max_steps`只作为Runner保护性截停并与Environment终止分开记录，Token按每轮完整Prompt与新增输出累计 |
@@ -272,20 +274,21 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**编写固定Train前缀的只读预检入口，用真实Qwen Tokenizer运行首批小样本汇总。**
+**把同一个只读预检扩到固定Train前200条，观察接受率、拒绝原因和Token边界。**
 
-下一步只增加数据连接与命令入口：严格复用Split Manifest的Train顺序，从固定Parquet读取少量真实Train样本，构建每题Context并调用现有批量汇总API；使用固定revision真实Qwen Tokenizer、Top-K=3和2K上限，只打印统计而不落盘轨迹或训练样本。先用很小前缀验证数据边界和统计口径，再决定是否扩到200条。
+代码入口和前10条链路已经验收。下一步不新增功能代码，直接保持固定Train顺序、Qwen revision、Top-K=3和2K上限运行前200条；重点比较10条与200条的接受率、一次/两次Search比例、构造拒绝、超长拒绝和Token P90/max。仍不写JSONL、不训练，先用更稳定的样本规模决定Top-K与长度边界是否需要调整。
 
 ## 8. 接下来三到五项任务
 
-1. 增加固定Train前缀只读入口，并用真实Tokenizer运行小规模预检；
-2. 将预检扩到固定200条Train候选，统计接受率、一次/两次Search比例、拒绝原因和Token分布；
-3. 根据真实批量结果确认Top-K=3和2K边界，必要时只调整明确暴露的问题；
-4. 为Canonical SFT轨迹增加批量JSONL文件层；
-5. 只在构造与过滤规则稳定后生成第一批200～500条Smoke Test轨迹。
+1. 将只读预检扩到固定200条Train候选，统计接受率、一次/两次Search比例、拒绝原因和Token分布；
+2. 根据真实批量结果确认Top-K=3和2K边界，必要时只调整明确暴露的问题；
+3. 为Canonical SFT轨迹增加批量JSONL文件层；
+4. 只在构造与过滤规则稳定后生成第一批200～500条Smoke Test轨迹；
+5. 对生成文件做严格回读、Split隔离、重复ID和统计一致性验收。
 
 ## 9. 最近一次测试或实验结果
 
+- 固定Train前10条只读预检在服务器CPU环境使用真实`Qwen2Tokenizer`重复得到相同结果：7/10接受（5条一次Search、2条两次Search），2条构造拒绝（`incomplete_evidence_after_second_query`与`no_grounded_second_query`各1条），1条因`example_too_long`质量拒绝；16个已接受Decision Example长度min/mean/P50/P90/max为310/886.5625/875/1584/2017。首尾ID为`5aba5bfc5542994dbf0198f1`和`5abfaf865542990832d3a19e`，预检前后输出文件数均为53。新增4项入口/完整性测试，服务器隐藏GPU全量回归`294/294`通过，`pip check`无损坏依赖。这只是10条工程预检，不代表完整Train接受率、SFT效果或最终参数。
 - 启发式SFT批量汇总新增4项定向测试：混合批次同时覆盖一次Search接受、两次Search接受和无来源构造拒绝，摘要得到2/3接受、1次与2次Search各1条、5个Decision Example；超长样本被单独计为质量拒绝且不污染已接受Token分布；Tokenizer模板协议错误继续抛出；空批次、重复ID和非法Top-K均前置失败。服务器隐藏GPU完整回归`290/290`通过，`pip check`无损坏依赖。本步只使用人工文档和Fake Tokenizer，没有产生真实Train接受率或训练数据。
 - Canonical质量过滤新增7项定向测试：合法两跳轨迹通过；Answer/Evidence不匹配、首Query非原问题、后续Query无来源或重复、样本超长均返回稳定拒绝原因；Chat Template前缀错误仍直接抛出而不会被伪装成脏数据。与Tokenization合计12项定向测试通过，服务器隐藏GPU完整回归`286/286`通过，`pip check`无损坏依赖。
 - 固定revision真实`Qwen2Tokenizer`连接检查使用Train Bridge样本`5ab381b155429969a97a816b`：Top-K=5时前两个Decision Example为326和1,713 Token，第三个达到2,993 Token并以`example_too_long`拒绝；Answer/Evidence仍均为1且第二Query定位到第一步Observation。改为Top-K=3后，三个Decision Example总长为326、1,103和1,819，全部低于2K并通过统一质量过滤。该结果没有加载模型权重或使用GPU，只是单例工程检查，不代表批量接受率或训练效果。
@@ -526,6 +529,8 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `tests/test_sft_quality.py`：质量通过、答案/证据不匹配、首Query、无来源/重复Query、超长拒绝和模板错误传播测试。
 - `src/budgetrag/training/sft_batch.py`：顺序组合单条构造与质量过滤，保存轻量逐样本Outcome，并派生接受率、拒绝原因、Search次数和已接受Token分布。
 - `tests/test_sft_batch.py`：一次/两次Search接受、构造/质量拒绝分层、Token统计、模板错误传播和批次输入边界测试。
+- `scripts/preflight_heuristic_sft_train.py`：校验固定数据来源与Split顺序、读取Train前缀、加载固定真实Tokenizer并打印不落盘的启发式SFT批量摘要。
+- `tests/test_preflight_heuristic_sft_train.py`：固定Train前缀、Manifest漂移、Parquet篡改、样本数量、运行参数、Tokenizer加载参数和只读边界测试。
 - `src/budgetrag/training/heuristic_builder.py`：`heuristic_gold_v1`原问题Search、Gold后连接、一次/两次Search成功路径、带span/步骤/Evidence来源的第二Query候选及稳定拒绝结果。
 - `tests/test_heuristic_builder.py`：一次/两次Search成功与失败、Evidence合并、首次检索隔离、Question/Observation候选来源、无/多候选、ungrounded和预算边界测试。
 - `scripts/run_react_debug_baseline.py`：ReAct配置/Manifest/无Gold输入准备、逐题预检、单Generator动态批量、Gold后连接评价和目录级事务输出的统一入口。
@@ -786,13 +791,19 @@ HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_XET=1 python scripts/inspect_ho
 python -m pip check
 ```
 
+当前真实Train启发式SFT只读预检命令（不使用GPU、不写训练数据）：
+
+```bash
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --sample-count 10 --top-k 3 --max-length 2048
+```
+
 当前 Debug Retriever 语料构建命令：
 
 ```bash
 PYTHONPATH=src python scripts/build_debug_corpus.py
 ```
 
-SFT和GRPO命令尚未创建，不能提前填写伪命令；上面的Fixed RAG与Direct批量命令都只用于开发诊断，Agent命令仍是单样本工程Smoke Test。
+SFT训练和GRPO命令尚未创建，不能提前填写伪命令；上面的SFT命令只做数据构造预检，不会训练或产生Checkpoint。Fixed RAG与Direct批量命令都只用于开发诊断，Agent命令仍是单样本工程Smoke Test。
 
 ## 11. 需要后续确认的问题
 
