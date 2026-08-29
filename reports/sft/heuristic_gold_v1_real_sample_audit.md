@@ -1,8 +1,8 @@
-# M5.2 `heuristic_gold_v1` 真实Train样例审计
+# M5.2 `heuristic_gold_v1` 真实Train样例审计（Bridge + Comparison）
 
-> 状态：一条真实HotpotQA Train样本的人工构造与现有Environment回放已通过。本文验证规则可行性，不代表自动构造器、批量SFT数据或训练已经完成。
+> 状态：一条Bridge和一条Comparison真实HotpotQA Train样本的人工构造、现有Environment回放及SFT前处理已通过。本文只验证两类初始规则的可行性，不代表自动构造器、批量SFT数据或训练已经完成。
 
-## 1. 样本与Split边界
+## 1. Bridge样本与Split边界
 
 | 字段 | 值 |
 | --- | --- |
@@ -137,21 +137,77 @@ Answer只引用前两次Observation中真实可见的句子ID。Environment接�
 
 三个样本的System/User输入都由现有`render_agent_messages`生成；目标JSON都由`serialize_action`生成。训练时只计算对应目标Action及结束Token的Loss。
 
-## 6. 本样例证明了什么、没有证明什么
+## 6. Comparison样本：一次检索后停止
+
+为了避免只根据Bridge样本设计规则，程序按固定Split的SHA256顺序选取项目Train中的第一条Comparison样本，而不是人工挑选容易成功的案例。
+
+| 字段 | 值 |
+| --- | --- |
+| Sample ID | `5aba5bfc5542994dbf0198f1` |
+| 来源 | HotpotQA Distractor官方Train |
+| 项目Split | Train候选 |
+| Type / Level | `comparison` / `medium` |
+| Question | `What profession does Roberta Vinci and Jeļena Ostapenko have in common?` |
+| Gold Answer | `tennis player` |
+
+该样本确认不属于Debug、Internal Validation或项目Test。初始User消息不包含Gold Answer。两条Gold Supporting Facts分别说明Roberta Vinci是意大利网球运动员，Jeļena Ostapenko是拉脱维亚职业网球运动员，对应Evidence ID为：
+
+```text
+hpqa:v1:7eb9ed1f5028fcfc33cb:sent:0
+hpqa:v1:f7568e925d41979ecf73:sent:0
+```
+
+使用原问题进行第一次BM25检索，Top-5结果为：
+
+| Rank | Title | Score |
+| ---: | --- | ---: |
+| 1 | Roberta Vinci | 7.090615 |
+| 2 | 2017 Dubai Tennis Championships – Women's Doubles | 2.207944 |
+| 3 | Jeļena Ostapenko | 1.843669 |
+| 4 | 2016 St. Petersburg Ladies' Trophy – Singles | 1.240980 |
+| 5 | 2014 Orto-Lääkärit Open – Doubles | 1.223041 |
+
+在K=1和K=2时，Document Recall与Evidence Coverage均为0.5；第二名是关键词匹配较高但不能补齐答案的干扰段落。K=3时两项指标都达到1.0，两名人物的职业证据已经同时可见。因此最短正向轨迹是：
+
+```text
+原问题Search → tennis player Answer（引用两条已见Evidence）
+```
+
+现有Parser、BM25、Environment、Trajectory、Canonical SFT包装、Decision Example展开、真实Qwen Tokenizer和评价模块的连接验收结果如下：
+
+| 检查项 | 结果 |
+| --- | ---: |
+| Action序列 | `SEARCHED → ANSWERED` |
+| Search Calls / Remaining Budget | 1 / 2 |
+| Answer EM / F1 | 1 / 1.0 |
+| Document Recall / Retrieval Evidence Coverage | 1.0 / 1.0 |
+| Citation Evidence EM / F1 | 1.0 / 1.0 |
+| Canonical严格Payload回放 | PASS |
+| Decision Example数量 | 2 |
+| Search样本Prompt / 监督 / 总Token | 291 / 26 / 318 |
+| Answer样本Prompt / 监督 / 总Token | 1,124 / 68 / 1,193 |
+
+两个Decision Example均低于第一版2K上下文上限，最终输出`comparison_heuristic_trajectory=PASS`。本步隐藏全部GPU，没有加载模型权重或写SFT数据文件。
+
+这个样本说明Comparison通常是在两个显式实体之间收集并比较并列证据。它虽然是多跳问题，但第一次Observation已经包含回答所需的两条事实；此时再发起第二次搜索不会增加必要证据，只会制造Over-search。该结论只适用于当前证据充分的状态，不表示所有Comparison问题都只需一次搜索。
+
+## 7. 两条样本证明了什么、没有证明什么
 
 已经证明：
 
 - Train/Debug/Internal Validation/Test边界可以在构造前检查；
-- 一条真实多跳样本可以在不泄漏初始Gold的情况下构造两次Search；
+- Bridge样本可以在不泄漏初始Gold的情况下，根据首次Observation中的桥接实体构造第二次Search；
+- Comparison样本在原问题检索已覆盖全部必要证据时应立即Answer，而不是机械地执行第二次Search；
+- 多跳问题的监督搜索次数由可见证据是否充分决定，不能按题型固定为两次；
 - 第二跳Query的关键实体可以逐项追溯到Question或可见Observation；
 - Environment会保留未使用预算，并在证据充分时接受Answer；
 - Answer、Retriever、Citation Evidence和Trajectory回放可以共同验收一条SFT轨迹。
 
 尚未证明：
 
-- 同一规则能自动处理其他bridge或comparison样本；
+- 当前规则能自动处理其他Bridge或Comparison样本；
 - 程序能自动识别桥接实体和“当前还缺少的关系”；
 - 2K上下文能够容纳大多数训练样本；
 - 该轨迹经过SFT后一定提高模型效果。
 
-下一步实现最小Canonical SFT包装Schema，先固定版本、来源、Split和Trajectory的一致性约束；暂不实现批量启发式生成或LoRA训练。
+下一步只抽查少量Bridge/Comparison失败边界，确认什么时候原问题检索不够、第二跳信息能否从可见内容构造，再冻结`heuristic_gold_v1`规则。暂不生成批量SFT数据或开始LoRA训练。

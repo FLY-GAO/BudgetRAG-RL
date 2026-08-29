@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-29（Asia/Shanghai）
-> **当前里程碑：** M5真实Qwen Tokenizer与Assistant-only Loss Mask已验证；准备扩展启发式轨迹规则
+> **当前里程碑：** M5 Bridge/Comparison首轮启发式轨迹规则已验证；准备检查失败边界
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5.1已确定“完整Canonical Trajectory落盘、按决策位置展开监督样本、仅Assistant Action Token计算Loss”的SFT v1 Schema和Gold/Split边界；M5.2使用一条独立Train hard/bridge样本完成两次Search、提前停止、Answer/Evidence满分及严格回放，证明单条人工启发式轨迹可行。Canonical SFT包装、Decision Example展开及真实Qwen Tokenizer的Assistant-only Loss Mask现已实现并验收；尚未完善多类型启发式构造规则、生成批量轨迹或启动LoRA训练，GRPO也未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并分别用一条独立Train Bridge样本与Comparison样本验证“两次搜索补齐桥接证据”和“一次搜索证据充分后立即停止”。当前只证明两条人工样本及全链路前处理可行；尚未完成失败边界抽查、自动启发式构造器、批量轨迹或LoRA训练，GRPO也未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -148,6 +148,7 @@
 - 实现Canonical SFT包装Schema：`SFTSource`只允许Train/Internal Validation并固定builder、data revision和prompt version；`CanonicalSFTTrajectory`交叉核对来源/轨迹样本ID，只接受若干`SEARCHED`后以唯一`ANSWERED`结束的规范动作轨迹，并用来源与完整轨迹的规范JSON SHA256生成内容寻址ID。磁盘Payload恢复会拒绝未知字段、未知版本、不允许的Split和被篡改内容；零搜索直接Answer仍合法，避免Schema强迫模型Over-search。本步没有读取Gold、生成批量数据或运行模型。
 - 实现Canonical Trajectory到Decision Example的确定性展开：含N个Action的轨迹严格产生N个样本，第N个样本只把前N-1步构造成合法活动Trajectory，杜绝未来Action/Observation泄漏；消息复用`render_agent_messages`，目标复用`serialize_action`，来源与Split继承父轨迹。零搜索Answer生成一个初始状态样本，返回的消息为新派生对象且不会反向修改事实轨迹。本步没有调用Tokenizer、生成Loss Mask、读取Gold或写SFT数据文件。
 - 实现真实Chat Template下的SFT Tokenization和Assistant-only Loss Mask：分别渲染带Assistant生成前缀的System/User Token与包含目标Action的完整Token，通过严格前缀差分定位Assistant区域；只让Action和唯一EOS参与Loss，System/User、Assistant起始标记及EOS后的模板换行均置为`-100`。当前固定Qwen模板不含`{% generation %}`，Transformers返回的内置Assistant Mask全0，因此不能直接采用；模板前缀不一致、EOS缺失/重复、BatchEncoding误用和超过2K均明确失败，禁止静默截断。
+- 完成首条真实Train Comparison启发式轨迹审计：按项目Train的固定SHA256顺序选择样本`5aba5bfc5542994dbf0198f1`，确认不属于Debug、Internal Validation或项目Test。原问题BM25在Top-1只覆盖Roberta Vinci，在Top-3已同时覆盖Roberta Vinci和Jeļena Ostapenko的职业事实；因此轨迹只执行一次Search便引用两条已见Evidence回答`tennis player`，没有机械执行第二次Search。Answer、Retrieval和Citation Evidence指标全部为1，Canonical回放通过，两个Decision Example经真实Qwen Tokenizer得到318和1,193个总Token，均低于2K。本步没有加载模型权重、使用GPU、写SFT JSONL或产生训练效果指标。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -188,6 +189,7 @@
 | Canonical SFT包装 | 复用M3 Trajectory作为唯一行为事实；来源层保存sample ID、Train/Validation Split、builder/data/prompt版本，并生成全量SHA256内容ID；只接受规范Serializer产生且最终ANSWERED的正向轨迹。基础Schema不读取Gold或判断答案质量，后续过滤器负责Answer/Evidence与Query泄漏检查 |
 | SFT Decision Example | 完整Canonical Trajectory仍是唯一事实来源；第N个临时样本只含前N-1步的Trajectory前缀，并分别复用推理Prompt Renderer和Action Serializer派生System/User输入及Assistant目标。所有步骤继承父轨迹来源与Split，不把派生Prompt重复落盘 |
 | SFT Tokenization/Loss Mask | 对同一Decision Example分别生成Assistant开始前缀和含目标的完整Chat Template Token，以严格前缀差分定位目标；只监督Action及后缀内唯一EOS，其余Labels为`-100`。当前Qwen模板内置Assistant Mask不可用；超过2K样本直接拒绝并统计，不静默截断 |
+| 启发式轨迹初始规则 | 搜索次数不能按“多跳题”或题型固定。Bridge只有在当前可见证据仍缺关系、且第二Query信息可从Question/已见Observation追溯时才继续搜索；Comparison先用原问题检索，若两个比较对象的必要事实均已可见则立即Answer。当前规则只经各一条真实样本验证，冻结前必须抽查失败边界 |
 | Agent Prompt | 固定英文System消息声明严格Search/Answer JSON协议；User消息由活动Trajectory确定性生成，只含Question、预算、历史Query和真实可见Evidence；不可引用`doc_id`不进入Prompt，句子显式标记`evidence_id=`并要求完整复制；不暴露Gold标签，终止轨迹不再渲染下一步 |
 | Qwen生成接口 | 固定Qwen2.5-3B-Instruct revision，BF16单设备离线加载；同一模型实例供多步复用，贪心生成且不修补原始输出；返回输入/生成Token计数，物理卡在进程启动时选择，类内只使用逻辑设备 |
 | 多步Agent Runner | 只接受干净初始Trajectory；每步执行Prompt→Generate→M3 Step→Append，Environment终止后不再生成；独立`max_steps`只作为Runner保护性截停并与Environment终止分开记录，Token按每轮完整Prompt与新增输出累计 |
@@ -258,20 +260,21 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**从独立Train划分抽取一条真实Comparison样本，验证第一版启发式轨迹规则。**
+**抽查少量Bridge/Comparison失败边界，确认启发式规则不会把偶然成功样本当成通用策略。**
 
-下一步不写批量构造器，先选择一条不属于Debug/Internal Validation/项目Test的真实Train comparison问题，检查原问题检索、必要证据、合适的Search/Answer步骤和Query信息来源。目标是确认bridge样本之外的第二种HotpotQA题型应该如何构造正向示范；结果简洁更新现有进度或统一审计材料，不为单条样本新建独立报告。
+下一步仍不写批量构造器。先按固定顺序查看少量真实Train样本：包括原问题未同时召回两边证据的Comparison，以及第一次检索可能已经覆盖全部证据或难以构造无泄漏第二Query的Bridge。逐条判断当前证据是否充分、缺什么、下一Query的信息从哪里来；只把结论并入现有审计材料，不为每条样本新建报告。
 
 ## 8. 接下来三到五项任务
 
-1. 抽取真实comparison样本，验证Search/Answer与信息来源规则；
-2. 再检查少量不同bridge/comparison失败边界，固定第一版启发式策略；
+1. 按固定顺序抽查少量Bridge/Comparison失败边界，并记录证据充分性与Query来源；
+2. 根据抽查结果冻结第一版启发式策略及可拒绝样本条件；
 3. 实现启发式轨迹构造器及Gold后连接质量过滤；
 4. 为Canonical SFT轨迹增加批量JSONL文件层和统计；
 5. 只在Schema与过滤规则稳定后生成第一批200～500条Smoke Test轨迹。
 
 ## 9. 最近一次测试或实验结果
 
+- 真实Comparison连接验收在服务器项目Conda环境、隐藏全部GPU条件下通过：固定Train样本`5aba5bfc5542994dbf0198f1`的原问题BM25 Top-1/2只覆盖一半Gold文档与证据，Top-3开始全部覆盖；现有Parser/Environment执行`SEARCHED→ANSWERED`，Search Calls为1、剩余预算2，Answer EM/F1、Document Recall、Retrieval Evidence Coverage、Citation Evidence EM/F1全部为1。Canonical Payload严格往返相同；展开的两个Decision Example分别为291/26/318和1,124/68/1,193个Prompt/监督/总Token，输出`comparison_heuristic_trajectory=PASS`。结果已合并进现有`reports/sft/heuristic_gold_v1_real_sample_audit.md`，没有为单条样本新增报告、写训练数据或加载模型权重。
 - 固定revision真实`Qwen2Tokenizer`检查发现：Transformers 5的`apply_chat_template`默认返回`BatchEncoding`，不能用`len()`计Token；显式返回Token ID后，生成前缀是完整对话的严格前缀。当前Qwen模板不含`{% generation %}`，内置`assistant_masks`为全0。使用前缀差分实现后，一条包含一次已见Observation的Answer决策得到339个全Mask Prompt Token、42个受监督Action+EOS Token和1个EOS后全Mask换行Token，总长382；监督文本严格等于规范Answer JSON加`<|im_end|>`，输出`real_qwen_sft_tokenization=PASS`。5个定向测试及全量`264/264`测试通过，`pip check`无损坏依赖；未加载模型权重或使用GPU。
 - Decision Example展开在服务器项目Conda环境完成6个定向测试：两次Search加Answer严格展开为3个前缀长度`0/1/2`的样本，第二步输入看不到第二次Search，第三步才看到两次Observation；目标文本、来源/Split、确定性ID、零搜索Answer和错误位置边界均符合预期。全量`259/259`测试通过，`pip check`输出`No broken requirements found.`；本步纯CPU运行，没有生成效果指标或独立报告。
 - Canonical SFT包装Schema在服务器项目Conda环境完成7个定向测试和全量回归：合法Search→Answer、零搜索Answer、确定性内容ID、严格Payload往返、篡改检测、Split/字段边界、样本ID错配、活动/失败/非规范JSON轨迹均符合预期；全量`253/253`测试通过，`pip check`输出`No broken requirements found.`。本步纯CPU运行，没有生成实验指标或新报告。
@@ -489,7 +492,7 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `reports/tables/react_debug_200_clean_v1.md`：ReAct干净重跑的定义、动态行为、Answer/Retrieval/Citation Evidence、四Baseline Accuracy-Cost对比、GPU映射、输出哈希和严格审计报告。
 - `reports/tables/m4_debug_baseline_acceptance_v1.md`：M4四个干净Baseline的统一结果表、Accuracy-Cost前沿、证据分层、逐样本配对、验收清单和进入M5的Go结论。
 - `reports/sft/sft_trajectory_schema_v1.md`：M5.1 Canonical Trajectory、单步Decision Example、Loss Mask、Gold/Split边界、过滤条件和合成两跳示例设计。
-- `reports/sft/heuristic_gold_v1_real_sample_audit.md`：M5.2真实Train hard/bridge样本的两跳信息来源、BM25排名、提前停止、Answer/Evidence指标和Trajectory回放审计。
+- `reports/sft/heuristic_gold_v1_real_sample_audit.md`：M5.2真实Train Bridge/Comparison样本的不同搜索次数、信息来源、BM25覆盖、停止条件、Answer/Evidence指标、Trajectory回放和SFT前处理审计。
 - `src/budgetrag/training/sft_schema.py`：Canonical SFT来源、正向轨迹约束、确定性内容ID、稳定Payload与严格恢复。
 - `tests/test_sft_schema.py`：Canonical SFT合法路径、零搜索、来源/Split、失败轨迹、规范Action、篡改和往返测试。
 - `src/budgetrag/training/sft_examples.py`：从Canonical轨迹派生无未来信息泄漏的逐步Decision Example、推理同源消息和规范Action目标。
