@@ -1,6 +1,6 @@
 # M5.2 `heuristic_gold_v1` 真实Train样例审计（Bridge + Comparison）
 
-> 状态：一条Bridge和一条Comparison真实HotpotQA Train样本的人工构造、现有Environment回放及SFT前处理已通过。本文只验证两类初始规则的可行性，不代表自动构造器、批量SFT数据或训练已经完成。
+> 状态：一条Bridge和一条Comparison真实HotpotQA Train样本的完整轨迹、Environment回放及SFT前处理已通过；另按固定顺序完成前100条Bridge与前100条Comparison的边界扫描。本文用于冻结第一版启发式规则，不代表自动构造器、批量SFT数据或训练已经完成。
 
 ## 1. Bridge样本与Split边界
 
@@ -191,7 +191,45 @@ hpqa:v1:f7568e925d41979ecf73:sent:0
 
 这个样本说明Comparison通常是在两个显式实体之间收集并比较并列证据。它虽然是多跳问题，但第一次Observation已经包含回答所需的两条事实；此时再发起第二次搜索不会增加必要证据，只会制造Over-search。该结论只适用于当前证据充分的状态，不表示所有Comparison问题都只需一次搜索。
 
-## 7. 两条样本证明了什么、没有证明什么
+## 7. 小规模边界抽查与拒绝规则
+
+边界审计脚本按项目Train的固定SHA256顺序分别读取前100条Bridge和前100条Comparison，在`top_k=5`下只使用原问题检索，然后才用Gold Supporting Facts判断证据是否完整。它不会把Gold答案或Gold标题放入Query或BM25索引。
+
+| 边界现象 | 数量 | 含义 |
+| --- | ---: | --- |
+| Comparison原问题Top-5证据不完整 | 32 / 100 | Comparison不能固定为“一次搜索” |
+| Comparison原问题Top-5证据完整 | 68 / 100 | 证据充分时一次搜索即可停止 |
+| Bridge原问题Top-5证据完整 | 77 / 100 | Bridge不能固定为“两次搜索” |
+| Bridge原问题Top-5证据不完整 | 23 / 100 | 部分Bridge确实需要继续搜索 |
+
+这是固定Train前缀上的规则诊断，不是正式数据集统计或最终实验指标。
+
+两个Comparison不足样本进一步使用只来自Question的实体聚焦Query：
+
+| Sample | 第二Query | 第二次检索结果 | 处理决定 |
+| --- | --- | --- | --- |
+| `5a8133945542995ce29dcbdc` | `John Cameron Mitchell American actor` | 缺失Gold文档排Rank 1；两次结果合并后Document Recall/Evidence Coverage均为1.0 | 可构造两次Search轨迹 |
+| `5ab298f6554299194fa9342a` | `James Cameron nationality` | 仍被同名人物、电影和公司文档干扰；合并后两项覆盖仍为0.5 | v1拒绝，不用隐藏的`Canadian filmmaker`补Query |
+
+第二个失败案例回答的是Victoria Larimore与James Cameron国籍是否相同。Gold说明前者是美国导演、后者是加拿大电影人，但第一次Observation没有提供能够消歧James Cameron的可靠信息。如果把Gold中的职业或国籍复制进Query，Retriever可能更容易成功，却会让训练输入偷看未来答案。因此“无泄漏Query仍无法补齐证据”必须是合法的拒绝原因。
+
+两个Bridge充分样本也证明了题型不能决定搜索次数：
+
+- `5a7b74355542997c3ec9718f`的原问题Top-2已召回`Billy Joel`和`Fantasies &amp; Delusions`；
+- `5adeb11755429975fa854f73`的原问题Top-2已召回`Woody Guthrie`和`Jim Abel`。
+
+结合前面的成功轨迹，`heuristic_gold_v1`冻结为以下最小规则：
+
+1. 所有样本先用原问题执行一次Search；
+2. Gold只在检索完成后检查当前可见Evidence是否充分；充分则立即生成Answer，不按题型追加搜索；
+3. 证据不足时，第二Query的实体必须逐字来自Question或已见Observation，关系词也必须来自Question或已见内容；
+4. 第二次检索补齐全部Gold Evidence后才生成Answer；最终Evidence ID必须真实可见；
+5. 无法构造可追溯Query、第二次检索仍不完整、动作非法、超过2K或其他质量检查失败时拒绝样本，不用隐藏Gold修补；
+6. 第一版最多使用两次Search；更长路径留到v1质量和覆盖率统计完成后再决定。
+
+这里使用Gold决定“保留还是拒绝”和生成最终Answer标签，属于离线SFT数据构造；Gold仍不会出现在模型的System/User输入中。
+
+## 8. 当前审计证明了什么、没有证明什么
 
 已经证明：
 
@@ -200,14 +238,15 @@ hpqa:v1:f7568e925d41979ecf73:sent:0
 - Comparison样本在原问题检索已覆盖全部必要证据时应立即Answer，而不是机械地执行第二次Search；
 - 多跳问题的监督搜索次数由可见证据是否充分决定，不能按题型固定为两次；
 - 第二跳Query的关键实体可以逐项追溯到Question或可见Observation；
+- 无泄漏第二Query可能成功，也可能因实体歧义继续失败；失败样本必须允许拒绝；
 - Environment会保留未使用预算，并在证据充分时接受Answer；
 - Answer、Retriever、Citation Evidence和Trajectory回放可以共同验收一条SFT轨迹。
 
 尚未证明：
 
-- 当前规则能自动处理其他Bridge或Comparison样本；
 - 程序能自动识别桥接实体和“当前还缺少的关系”；
+- 冻结规则在整个Train上的接受率、题型分布和失败原因；
 - 2K上下文能够容纳大多数训练样本；
 - 该轨迹经过SFT后一定提高模型效果。
 
-下一步只抽查少量Bridge/Comparison失败边界，确认什么时候原问题检索不够、第二跳信息能否从可见内容构造，再冻结`heuristic_gold_v1`规则。暂不生成批量SFT数据或开始LoRA训练。
+下一步从“原问题检索后证据已经充分”的最简单分支开始实现单样本构造器及测试；暂不一次实现全部分支、生成批量SFT数据或开始LoRA训练。
