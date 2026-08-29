@@ -6,7 +6,9 @@ from budgetrag.retrieval.corpus import build_document_record
 from budgetrag.training.heuristic_builder import (
     HEURISTIC_BUILDER_NAME,
     HeuristicRejectionReason,
+    QuerySourceKind,
     build_one_search_sufficient_trajectory,
+    derive_second_query_candidates,
 )
 from budgetrag.training.sft_schema import SFTSource, SFTSplit
 
@@ -162,6 +164,116 @@ class OneSearchHeuristicBuilderTest(unittest.TestCase):
                 gold_evidence=(("Alpha Person", True),),
                 index=index,
             )
+
+    def test_derives_question_grounded_candidate_with_exact_span(self) -> None:
+        rejected = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question=self.question,
+            gold_answer="scientist",
+            gold_evidence=self.gold,
+            index=BM25Index([self.alpha, self.beta, self.distractor]),
+            top_k=1,
+        )
+
+        result = derive_second_query_candidates(rejected)
+
+        self.assertEqual(len(result.candidates), 1)
+        candidate = result.candidates[0]
+        self.assertEqual(candidate.query, "Beta Person")
+        self.assertEqual(candidate.provenance.source_kind, QuerySourceKind.QUESTION)
+        self.assertEqual(candidate.provenance.trajectory_step, 0)
+        self.assertEqual(
+            candidate.provenance.source_text[
+                candidate.provenance.start : candidate.provenance.end
+            ],
+            candidate.query,
+        )
+        self.assertEqual(result.ungrounded_missing_titles, ())
+
+    def test_derives_bridge_entity_from_visible_observation_sentence(self) -> None:
+        clue = build_document_record(
+            "Zilpo Road",
+            [
+                "The byway starts south of Morehead, Kentucky and connects to a highway."
+            ],
+        )
+        hidden_bridge = build_document_record(
+            "Morehead, Kentucky",
+            ["Morehead is located along US 60, the historic Midland Trail."],
+        )
+        rejected = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question="Which highway gives access to Zilpo Road?",
+            gold_answer="US 60",
+            gold_evidence=(
+                ("Zilpo Road", 0),
+                ("Morehead, Kentucky", 0),
+            ),
+            index=BM25Index([clue, hidden_bridge]),
+            top_k=1,
+        )
+
+        result = derive_second_query_candidates(rejected)
+
+        self.assertEqual(len(result.candidates), 1)
+        candidate = result.candidates[0]
+        self.assertEqual(candidate.query, "Morehead, Kentucky")
+        self.assertEqual(
+            candidate.provenance.source_kind,
+            QuerySourceKind.OBSERVATION_SENTENCE,
+        )
+        self.assertEqual(candidate.provenance.trajectory_step, 1)
+        self.assertEqual(candidate.provenance.document_title, "Zilpo Road")
+        self.assertEqual(
+            candidate.provenance.evidence_id,
+            clue["sentences"][0]["evidence_id"],
+        )
+
+    def test_marks_hidden_missing_title_as_ungrounded(self) -> None:
+        rejected = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question="What profession does Alpha Person have?",
+            gold_answer="scientist",
+            gold_evidence=(("Secret Person", 0),),
+            index=BM25Index([self.alpha]),
+            top_k=1,
+        )
+
+        result = derive_second_query_candidates(rejected)
+
+        self.assertEqual(result.candidates, ())
+        self.assertEqual(result.ungrounded_missing_titles, ("Secret Person",))
+
+    def test_does_not_treat_partial_alias_as_grounded(self) -> None:
+        rejected = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question="What profession do Alpha Person and Beta Person share?",
+            gold_answer="scientist",
+            gold_evidence=(("Beta Person (scientist)", 0),),
+            index=BM25Index([self.alpha]),
+            top_k=1,
+        )
+
+        result = derive_second_query_candidates(rejected)
+
+        self.assertEqual(result.candidates, ())
+        self.assertEqual(
+            result.ungrounded_missing_titles,
+            ("Beta Person (scientist)",),
+        )
+
+    def test_candidate_derivation_requires_rejected_one_search_result(self) -> None:
+        accepted = build_one_search_sufficient_trajectory(
+            source=self.source,
+            question=self.question,
+            gold_answer="scientist",
+            gold_evidence=self.gold,
+            index=BM25Index([self.alpha, self.beta]),
+            top_k=2,
+        )
+
+        with self.assertRaisesRegex(ValueError, "require a rejected result"):
+            derive_second_query_candidates(accepted)
 
 
 if __name__ == "__main__":

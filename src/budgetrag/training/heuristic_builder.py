@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -25,6 +26,132 @@ class HeuristicRejectionReason(StrEnum):
     INCOMPLETE_EVIDENCE_AFTER_ORIGINAL_QUERY = (
         "incomplete_evidence_after_original_query"
     )
+
+
+class QuerySourceKind(StrEnum):
+    """第二Query候选允许使用的可见文本来源。"""
+
+    QUESTION = "question"
+    OBSERVATION_TITLE = "observation_title"
+    OBSERVATION_SENTENCE = "observation_sentence"
+
+
+@dataclass(frozen=True, slots=True)
+class QueryProvenance:
+    """证明一段Query文字确实存在于模型已经可见的输入中。"""
+
+    source_kind: QuerySourceKind
+    matched_text: str
+    source_text: str
+    start: int
+    end: int
+    trajectory_step: int
+    document_rank: int | None = None
+    document_title: str | None = None
+    evidence_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source_kind, QuerySourceKind):
+            raise TypeError("source_kind must be a QuerySourceKind.")
+        if not isinstance(self.source_text, str) or not self.source_text:
+            raise ValueError("source_text must be a non-empty string.")
+        if not isinstance(self.matched_text, str) or not self.matched_text:
+            raise ValueError("matched_text must be a non-empty string.")
+        for field_name, value in (("start", self.start), ("end", self.end)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{field_name} must be an integer.")
+        if not 0 <= self.start < self.end <= len(self.source_text):
+            raise ValueError("start/end must select a non-empty source_text span.")
+        if self.source_text[self.start : self.end] != self.matched_text:
+            raise ValueError("matched_text must exactly equal the selected source span.")
+        if (
+            isinstance(self.trajectory_step, bool)
+            or not isinstance(self.trajectory_step, int)
+            or self.trajectory_step < 0
+        ):
+            raise ValueError("trajectory_step must be a non-negative integer.")
+
+        if self.source_kind == QuerySourceKind.QUESTION:
+            if self.trajectory_step != 0:
+                raise ValueError("Question provenance must use trajectory_step=0.")
+            if any(
+                value is not None
+                for value in (
+                    self.document_rank,
+                    self.document_title,
+                    self.evidence_id,
+                )
+            ):
+                raise ValueError("Question provenance must not contain document fields.")
+            return
+
+        if (
+            isinstance(self.document_rank, bool)
+            or not isinstance(self.document_rank, int)
+            or self.document_rank <= 0
+        ):
+            raise ValueError("Observation provenance requires a positive document rank.")
+        if not isinstance(self.document_title, str) or not self.document_title:
+            raise ValueError("Observation provenance requires a document title.")
+        if self.trajectory_step <= 0:
+            raise ValueError("Observation provenance requires a positive step number.")
+        if self.source_kind == QuerySourceKind.OBSERVATION_SENTENCE:
+            if not isinstance(self.evidence_id, str) or not self.evidence_id:
+                raise ValueError("Sentence provenance requires an evidence ID.")
+        elif self.evidence_id is not None:
+            raise ValueError("Title provenance must not contain an evidence ID.")
+
+
+@dataclass(frozen=True, slots=True)
+class SecondQueryCandidate:
+    """一个由可见文本支撑、但尚未执行检索的第二Query候选。"""
+
+    query: str
+    missing_gold_title: str
+    provenance: QueryProvenance
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.provenance, QueryProvenance):
+            raise TypeError("provenance must be a QueryProvenance.")
+        if self.query != self.provenance.matched_text:
+            raise ValueError("query must exactly equal the provenance matched text.")
+        if not isinstance(self.missing_gold_title, str) or not self.missing_gold_title:
+            raise ValueError("missing_gold_title must be a non-empty string.")
+        if self.query.casefold() != self.missing_gold_title.casefold():
+            raise ValueError("query may only change the visible casing of the Gold title.")
+
+
+@dataclass(frozen=True, slots=True)
+class SecondQueryCandidateResult:
+    """保存可安全尝试的候选，以及当前没有可见来源的缺失标题。"""
+
+    candidates: tuple[SecondQueryCandidate, ...]
+    ungrounded_missing_titles: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.candidates, tuple):
+            raise TypeError("candidates must be a tuple.")
+        if not isinstance(self.ungrounded_missing_titles, tuple):
+            raise TypeError("ungrounded_missing_titles must be a tuple.")
+        if any(
+            not isinstance(candidate, SecondQueryCandidate)
+            for candidate in self.candidates
+        ):
+            raise TypeError("every candidate must be a SecondQueryCandidate.")
+        if any(
+            not isinstance(title, str) or not title
+            for title in self.ungrounded_missing_titles
+        ):
+            raise ValueError("every ungrounded title must be a non-empty string.")
+        candidate_titles = [item.missing_gold_title for item in self.candidates]
+        if len(candidate_titles) != len(set(candidate_titles)):
+            raise ValueError("candidate titles must be unique.")
+        if len(self.ungrounded_missing_titles) != len(
+            set(self.ungrounded_missing_titles)
+        ):
+            raise ValueError("ungrounded titles must be unique.")
+        if set(candidate_titles) & set(self.ungrounded_missing_titles):
+            raise ValueError("a missing title cannot be grounded and ungrounded.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +235,118 @@ def _visible_evidence_lookup(
                 raise ValueError(f"duplicate visible evidence coordinate: {coordinate}")
             lookup[coordinate] = sentence.evidence_id
     return lookup
+
+
+def _match_visible_span(
+    source_text: str,
+    missing_title: str,
+    *,
+    source_kind: QuerySourceKind,
+    trajectory_step: int,
+    document_rank: int | None = None,
+    document_title: str | None = None,
+    evidence_id: str | None = None,
+) -> QueryProvenance | None:
+    """在一段可见文本中查找Gold标题的完整字面形式。
+
+    ``re.escape``保证标题中的括号、句点等字符按普通文字匹配；忽略大小写只
+    允许复用可见文本中的大小写形式，不做别名、缩写或语义推断。
+    """
+    match = re.search(re.escape(missing_title), source_text, flags=re.IGNORECASE)
+    if match is None:
+        return None
+    return QueryProvenance(
+        source_kind=source_kind,
+        matched_text=source_text[match.start() : match.end()],
+        source_text=source_text,
+        start=match.start(),
+        end=match.end(),
+        trajectory_step=trajectory_step,
+        document_rank=document_rank,
+        document_title=document_title,
+        evidence_id=evidence_id,
+    )
+
+
+def derive_second_query_candidates(
+    result: HeuristicBuildResult,
+) -> SecondQueryCandidateResult:
+    """从一次Search拒绝结果中派生有可见来源的实体Query候选。
+
+    当前v1只接受“缺失Gold标题的完整字面形式”作为候选实体，并按Question、
+    Observation标题、Observation句子的顺序寻找首次可见位置。本函数不调用
+    Retriever；候选是否真正补齐证据由下一阶段的第二次Search负责验证。
+    """
+    if not isinstance(result, HeuristicBuildResult):
+        raise TypeError("result must be a HeuristicBuildResult.")
+    if result.is_accepted:
+        raise ValueError("second Query candidates require a rejected result.")
+    if (
+        result.rejection_reason
+        != HeuristicRejectionReason.INCOMPLETE_EVIDENCE_AFTER_ORIGINAL_QUERY
+    ):
+        raise ValueError("result is not an original-query evidence rejection.")
+    if len(result.trajectory.steps) != 1:
+        raise ValueError("candidate derivation requires exactly one Search step.")
+    search_step = result.trajectory.steps[0]
+    if search_step.outcome != StepOutcome.SEARCHED or search_step.observation is None:
+        raise ValueError("candidate derivation requires a successful Search.")
+
+    missing_titles = tuple(
+        sorted({title for title, _ in result.missing_gold_evidence})
+    )
+    question = result.trajectory.initial_state.question
+    candidates: list[SecondQueryCandidate] = []
+    ungrounded: list[str] = []
+    for missing_title in missing_titles:
+        provenance = _match_visible_span(
+            question,
+            missing_title,
+            source_kind=QuerySourceKind.QUESTION,
+            trajectory_step=0,
+        )
+        if provenance is None:
+            for document in search_step.observation.documents:
+                provenance = _match_visible_span(
+                    document.title,
+                    missing_title,
+                    source_kind=QuerySourceKind.OBSERVATION_TITLE,
+                    trajectory_step=1,
+                    document_rank=document.rank,
+                    document_title=document.title,
+                )
+                if provenance is not None:
+                    break
+                for sentence in document.sentences:
+                    provenance = _match_visible_span(
+                        sentence.text,
+                        missing_title,
+                        source_kind=QuerySourceKind.OBSERVATION_SENTENCE,
+                        trajectory_step=1,
+                        document_rank=document.rank,
+                        document_title=document.title,
+                        evidence_id=sentence.evidence_id,
+                    )
+                    if provenance is not None:
+                        break
+                if provenance is not None:
+                    break
+
+        if provenance is None:
+            ungrounded.append(missing_title)
+            continue
+        candidates.append(
+            SecondQueryCandidate(
+                query=provenance.matched_text,
+                missing_gold_title=missing_title,
+                provenance=provenance,
+            )
+        )
+
+    return SecondQueryCandidateResult(
+        candidates=tuple(candidates),
+        ungrounded_missing_titles=tuple(ungrounded),
+    )
 
 
 def build_one_search_sufficient_trajectory(

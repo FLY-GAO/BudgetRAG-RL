@@ -1,6 +1,6 @@
 # M5.2 `heuristic_gold_v1` 真实Train样例审计（Bridge + Comparison）
 
-> 状态：一条Bridge和一条Comparison真实HotpotQA Train样本的完整轨迹、Environment回放及SFT前处理已通过；另按固定顺序完成前100条Bridge与前100条Comparison的边界扫描。第一版规则已冻结，“原问题Search后证据充分则Answer”的单样本分支已经实现；第二Query分支、批量SFT数据和训练尚未完成。
+> 状态：一条Bridge和一条Comparison真实HotpotQA Train样本的完整轨迹、Environment回放及SFT前处理已通过；另按固定顺序完成前100条Bridge与前100条Comparison的边界扫描。第一版规则已冻结，一次Search充分分支及带来源证明的第二Query候选已经实现；第二次检索、批量SFT数据和训练尚未完成。
 
 ## 1. Bridge样本与Split边界
 
@@ -249,4 +249,4 @@ hpqa:v1:f7568e925d41979ecf73:sent:0
 - 2K上下文能够容纳大多数训练样本；
 - 该轨迹经过SFT后一定提高模型效果。
 
-“原问题检索后证据已经充分”的单样本分支现已实现并通过真实Comparison样本验收。下一步只实现从Question或已见Observation提取无泄漏第二Query候选；暂不生成批量SFT数据或开始LoRA训练。
+“原问题检索后证据已经充分”的单样本分支和第二Query候选来源证明现已实现。真实James Cameron样本从Question得到候选，真实Morehead样本从已见Observation句子得到候选并记录Evidence ID；候选合法不代表检索必然成功。下一步执行第二次Search，并只在补齐Gold后生成两跳Canonical轨迹；暂不生成批量SFT数据或开始LoRA训练。
