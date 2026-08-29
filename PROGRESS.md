@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-29（Asia/Shanghai）
-> **当前里程碑：** M5启发式轨迹失败边界已抽查、`heuristic_gold_v1`规则已冻结；准备实现单样本构造器
+> **当前里程碑：** M5 `heuristic_gold_v1`一次Search充分分支已实现；准备实现第二Query候选
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本验证不同的搜索与停止路径；固定顺序各抽查100条后，确认题型不能决定搜索次数，并把无泄漏Query无法补齐证据定义为合法拒绝原因。`heuristic_gold_v1`规则已冻结；尚未实现自动构造器、生成批量轨迹或启动LoRA训练，GRPO也未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与200条边界扫描冻结`heuristic_gold_v1`。单样本构造器现已实现“原问题Search后Gold后连接确认证据充分，再生成Answer”的成功路径，以及证据不足时保留部分轨迹与缺失坐标的显式拒绝结果；第二Query、批量轨迹和LoRA训练尚未开始，GRPO也未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -150,6 +150,7 @@
 - 实现真实Chat Template下的SFT Tokenization和Assistant-only Loss Mask：分别渲染带Assistant生成前缀的System/User Token与包含目标Action的完整Token，通过严格前缀差分定位Assistant区域；只让Action和唯一EOS参与Loss，System/User、Assistant起始标记及EOS后的模板换行均置为`-100`。当前固定Qwen模板不含`{% generation %}`，Transformers返回的内置Assistant Mask全0，因此不能直接采用；模板前缀不一致、EOS缺失/重复、BatchEncoding误用和超过2K均明确失败，禁止静默截断。
 - 完成首条真实Train Comparison启发式轨迹审计：按项目Train的固定SHA256顺序选择样本`5aba5bfc5542994dbf0198f1`，确认不属于Debug、Internal Validation或项目Test。原问题BM25在Top-1只覆盖Roberta Vinci，在Top-3已同时覆盖Roberta Vinci和Jeļena Ostapenko的职业事实；因此轨迹只执行一次Search便引用两条已见Evidence回答`tennis player`，没有机械执行第二次Search。Answer、Retrieval和Citation Evidence指标全部为1，Canonical回放通过，两个Decision Example经真实Qwen Tokenizer得到318和1,193个总Token，均低于2K。本步没有加载模型权重、使用GPU、写SFT JSONL或产生训练效果指标。
 - 完成启发式失败边界扫描：新增只读脚本按项目Train固定SHA256顺序分别审计前100条Bridge和Comparison，使用原问题BM25 Top-5后再连接Gold评价。Comparison中32条证据不完整，Bridge中77条证据已经完整，直接证明题型不能绑定固定搜索次数。两个Comparison不足案例中，来自Question的`John Cameron Mitchell American actor`可把合并Evidence Coverage补到1.0；`James Cameron nationality`受同名实体干扰后仍为0.5，因此后者必须拒绝，不能注入Gold中的职业/国籍修补Query。本步只读原始Train Parquet，没有使用GPU、模型权重或生成训练文件。
+- 实现`heuristic_gold_v1`一次Search充分分支：构造器复用规范Action Serializer、现有BM25/Environment/Trajectory和Canonical SFT包装，第一次Query严格等于原Question；检索完成后才把Gold `(title, sent_id)` 映射为已见Evidence ID。全部可见时生成`Search→Answer`；不完整时不生成Answer，返回稳定拒绝原因、活动部分轨迹和缺失Gold坐标。Gold顺序/重复不改变引用与轨迹ID，隐藏Gold变化不改变第一次Search或Observation。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -191,6 +192,7 @@
 | SFT Decision Example | 完整Canonical Trajectory仍是唯一事实来源；第N个临时样本只含前N-1步的Trajectory前缀，并分别复用推理Prompt Renderer和Action Serializer派生System/User输入及Assistant目标。所有步骤继承父轨迹来源与Split，不把派生Prompt重复落盘 |
 | SFT Tokenization/Loss Mask | 对同一Decision Example分别生成Assistant开始前缀和含目标的完整Chat Template Token，以严格前缀差分定位目标；只监督Action及后缀内唯一EOS，其余Labels为`-100`。当前Qwen模板内置Assistant Mask不可用；超过2K样本直接拒绝并统计，不静默截断 |
 | `heuristic_gold_v1` | 先用原问题Search；离线Gold后连接判断可见Evidence，充分则立即Answer。证据不足时第二Query的实体/关系必须来自Question或已见Observation；第二次检索补齐Gold后才能Answer。无法构造无泄漏Query、两次后仍不完整、动作/引用/2K检查失败均拒绝，不用隐藏Gold修补；v1最多两次Search |
+| 启发式构造结果 | 成功和拒绝都保留真实执行的Trajectory。成功结果必须包含同一Canonical SFT Trajectory；原问题检索证据不足时保持活动的一步轨迹，并显式保存`incomplete_evidence_after_original_query`及缺失Gold坐标，供第二Query分支和批量统计复用 |
 | Agent Prompt | 固定英文System消息声明严格Search/Answer JSON协议；User消息由活动Trajectory确定性生成，只含Question、预算、历史Query和真实可见Evidence；不可引用`doc_id`不进入Prompt，句子显式标记`evidence_id=`并要求完整复制；不暴露Gold标签，终止轨迹不再渲染下一步 |
 | Qwen生成接口 | 固定Qwen2.5-3B-Instruct revision，BF16单设备离线加载；同一模型实例供多步复用，贪心生成且不修补原始输出；返回输入/生成Token计数，物理卡在进程启动时选择，类内只使用逻辑设备 |
 | 多步Agent Runner | 只接受干净初始Trajectory；每步执行Prompt→Generate→M3 Step→Append，Environment终止后不再生成；独立`max_steps`只作为Runner保护性截停并与Environment终止分开记录，Token按每轮完整Prompt与新增输出累计 |
@@ -261,20 +263,22 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**实现`heuristic_gold_v1`单样本构造器的“一次原问题Search后证据充分，直接Answer”分支。**
+**实现从Question或已见Observation提取第二Query候选，并对每个候选给出可追溯信息来源。**
 
-下一步只实现最简单且已被多条真实样本验证的路径：接收单条Train样本与BM25索引，执行原问题Search；若全部Gold Evidence可见，则通过现有Environment生成`Search→Answer`并包装为Canonical SFT Trajectory。证据不足先返回明确拒绝结果，不在同一步实现第二Query生成、批量JSONL或LoRA训练。
+下一步只解决“第二Query可以使用哪些词”这一件事：候选实体必须能在Question或第一次Observation中逐字定位，并保存来源位置；隐藏Gold标题即使有助于检索也不能直接使用。本步先形成可测试的候选与拒绝结果，不同时执行第二次BM25、生成批量JSONL或开始LoRA训练。
 
 ## 8. 接下来三到五项任务
 
-1. 实现并测试单样本构造器的一次Search充分分支；
-2. 实现从Question/已见Observation提取第二Query候选及两次Search分支；
+1. 实现并测试第二Query候选及其Question/Observation来源证明；
+2. 把合法候选接入第二次Search，并在补齐Gold后生成两跳Canonical轨迹；
 3. 实现统一拒绝原因、Gold后连接质量过滤和汇总统计；
 4. 为Canonical SFT轨迹增加批量JSONL文件层；
 5. 只在构造与过滤规则稳定后生成第一批200～500条Smoke Test轨迹。
 
 ## 9. 最近一次测试或实验结果
 
+- `heuristic_gold_v1`一次Search分支新增5项定向测试：证据充分时构造`SEARCHED→ANSWERED`并包装Canonical轨迹；只引用可见Gold句子；Gold乱序/重复得到稳定引用；Top-K不足时返回活动部分轨迹、缺失坐标和稳定拒绝原因；替换隐藏Gold不会改变第一次Search/Observation；错误builder和非法Gold坐标被拒绝。服务器隐藏GPU运行完整回归`269/269`通过，`pip check`无损坏依赖。
+- 真实Train Comparison样本`5aba5bfc5542994dbf0198f1`通过新构造器：第一次Query严格等于原问题，执行`SEARCHED→ANSWERED`，Search Calls为1、剩余v1预算1，答案`tennis player`引用2条已见Evidence；Canonical Payload严格往返一致并展开2个Decision Example，第一个Search目标不含Gold Answer，输出`one_search_real_sample_builder=PASS`。本步没有使用GPU、加载模型权重、写SFT JSONL或产生训练效果指标。
 - 新增只读`scripts/audit_heuristic_boundaries.py`并在服务器Conda环境隐藏GPU运行：重建85,247条项目Train固定顺序，审计前100条Bridge与前100条Comparison；Comparison原问题Top-5证据不足32条，Bridge原问题Top-5证据充分77条，输出`heuristic_boundary_audit=PASS`。随后对两个不足Comparison使用完全来自Question的聚焦Query：`John Cameron Mitchell American actor`使合并Document Recall/Evidence Coverage达到1.0；`James Cameron nationality`仍为0.5，输出`comparison_second_query_probe=PASS`。脚本通过`py_compile`，完整回归`264/264`通过，`pip check`无损坏依赖；这是规则诊断，不是正式数据统计、训练效果或简历指标。
 - 真实Comparison连接验收在服务器项目Conda环境、隐藏全部GPU条件下通过：固定Train样本`5aba5bfc5542994dbf0198f1`的原问题BM25 Top-1/2只覆盖一半Gold文档与证据，Top-3开始全部覆盖；现有Parser/Environment执行`SEARCHED→ANSWERED`，Search Calls为1、剩余预算2，Answer EM/F1、Document Recall、Retrieval Evidence Coverage、Citation Evidence EM/F1全部为1。Canonical Payload严格往返相同；展开的两个Decision Example分别为291/26/318和1,124/68/1,193个Prompt/监督/总Token，输出`comparison_heuristic_trajectory=PASS`。结果已合并进现有`reports/sft/heuristic_gold_v1_real_sample_audit.md`，没有为单条样本新增报告、写训练数据或加载模型权重。
 - 固定revision真实`Qwen2Tokenizer`检查发现：Transformers 5的`apply_chat_template`默认返回`BatchEncoding`，不能用`len()`计Token；显式返回Token ID后，生成前缀是完整对话的严格前缀。当前Qwen模板不含`{% generation %}`，内置`assistant_masks`为全0。使用前缀差分实现后，一条包含一次已见Observation的Answer决策得到339个全Mask Prompt Token、42个受监督Action+EOS Token和1个EOS后全Mask换行Token，总长382；监督文本严格等于规范Answer JSON加`<|im_end|>`，输出`real_qwen_sft_tokenization=PASS`。5个定向测试及全量`264/264`测试通过，`pip check`无损坏依赖；未加载模型权重或使用GPU。
@@ -502,6 +506,8 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `tests/test_sft_examples.py`：前缀长度、可见信息边界、目标序列化、来源继承、确定性、零搜索和非法位置测试。
 - `src/budgetrag/training/sft_tokenization.py`：真实Chat Template前缀差分、2K边界、Action+EOS监督和Assistant-only Labels构造。
 - `tests/test_sft_tokenization.py`：Loss Mask、EOS后模板Token、超长拒绝、模板漂移、EOS边界和Tokenizer返回类型测试。
+- `src/budgetrag/training/heuristic_builder.py`：`heuristic_gold_v1`原问题Search、Gold后连接、一次Search充分Answer、Canonical包装和显式证据不足拒绝结果。
+- `tests/test_heuristic_builder.py`：一次Search成功/拒绝、可见Evidence引用、Gold顺序稳定性、首次检索信息隔离和输入边界测试。
 - `scripts/run_react_debug_baseline.py`：ReAct配置/Manifest/无Gold输入准备、逐题预检、单Generator动态批量、Gold后连接评价和目录级事务输出的统一入口。
 - `tests/test_react_baseline.py`：ReAct立即Answer、搜索后Answer、重复搜索、非法动作、预算耗尽和公平配置边界的Fake测试。
 - `tests/test_react_jsonl.py`：ReAct成功/失败/超预算结果恢复往返、schema/类型/Evidence ID/终止原因/冗余字段篡改，以及原子失败安全、损坏行、重复样本和混合配置测试。
