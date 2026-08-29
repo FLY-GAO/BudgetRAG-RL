@@ -1,0 +1,70 @@
+{
+  "artifact": {
+    "name": "train_first200_top3_4k",
+    "purpose": "sft_smoke_test",
+    "type": "canonical_sft_trajectory_jsonl"
+  },
+  "construction": {
+    "builder": "heuristic_gold_v1",
+    "generation_git_commit": "e56ec8e70d16c9a39295aeef3555ab6ba81609e5",
+    "max_length": 4096,
+    "max_search_calls": 2,
+    "model_id": "Qwen/Qwen2.5-3B-Instruct",
+    "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "model_usage": "tokenizer_only",
+    "prompt_version": "react_agent_v1",
+    "top_k": 3
+  },
+  "output": {
+    "decision_example_count": 407,
+    "first_accepted_sample_id": "5aba5bfc5542994dbf0198f1",
+    "format": "jsonl",
+    "last_accepted_sample_id": "5a7fa08e5542995d8a8dded2",
+    "path": "data/processed/sft/heuristic_gold_v1/train_first200_top3_4k.jsonl",
+    "sha256": "67dccf269c212bb4f25bddbd9cc98f259f48503cd750229f39dd53660e3f297e",
+    "size_bytes": 1553467,
+    "trajectory_count": 169
+  },
+  "schema_version": 1,
+  "selection": {
+    "candidate_count": 200,
+    "first_candidate_sample_id": "5aba5bfc5542994dbf0198f1",
+    "last_candidate_sample_id": "5a7fa08e5542995d8a8dded2",
+    "method": "project_train_prefix",
+    "project_train_size": 85247
+  },
+  "sources": {
+    "dataset_revision": "1908d6afbbead072334abe2965f91bd2709910ab",
+    "project_split": "train",
+    "raw_manifest": "data/manifests/hotpotqa_distractor_1908d6af.json",
+    "raw_manifest_sha256": "00a64d51313e0d5221d823c4b4640f3ad269d536fd58aaf88d1ef3c09894c8cd",
+    "split_manifest": "data/manifests/hotpotqa_distractor_splits_v1.json",
+    "split_manifest_sha256": "eaf4174ca0e10475236f31520a80fe720da8faced333c294b7d961bd41147229"
+  },
+  "statistics": {
+    "acceptance_rate": 0.845,
+    "accepted_count": 169,
+    "accepted_decision_example_count": 407,
+    "accepted_search_call_counts": {
+      "1": 100,
+      "2": 69
+    },
+    "accepted_token_lengths": {
+      "count": 407,
+      "maximum": 3021,
+      "mean": 974.1007371007371,
+      "minimum": 300,
+      "p50": 945,
+      "p90": 1910
+    },
+    "build_rejected_count": 31,
+    "build_rejection_counts": {
+      "incomplete_evidence_after_second_query": 7,
+      "multiple_grounded_second_queries": 1,
+      "no_grounded_second_query": 23
+    },
+    "quality_rejected_count": 0,
+    "quality_rejection_counts": {},
+    "sample_count": 200
+  }
+}

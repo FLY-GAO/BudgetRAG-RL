@@ -297,6 +297,142 @@ class HeuristicSFTTrainPreflightTest(unittest.TestCase):
             self.assertFalse(output_path.exists())
             self.assertEqual(list(output_directory.iterdir()), [])
 
+    def test_builds_manifest_only_after_rebuilding_identical_dataset(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (
+                train_ids,
+                raw_manifest_path,
+                split_manifest_path,
+            ) = self._build_project(root)
+            output_path = root / "data/processed/sft/train.jsonl"
+            output_path.parent.mkdir(parents=True)
+            preflight_module.build_train_dataset(
+                project_root=root,
+                output_path=Path("data/processed/sft/train.jsonl"),
+                sample_count=2,
+                top_k=1,
+                tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+            )
+
+            payload = preflight_module.build_train_dataset_manifest(
+                project_root=root,
+                dataset_path=Path("data/processed/sft/train.jsonl"),
+                manifest_path=Path("data/manifests/sft_train.json"),
+                generation_git_commit="a" * 40,
+                sample_count=2,
+                top_k=1,
+                tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+            )
+            manifest_path = root / str(payload["manifest_path"])
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+            self.assertTrue(payload["manifest_written"])
+            self.assertEqual(manifest["selection"]["candidate_count"], 2)
+            self.assertEqual(
+                manifest["selection"]["first_candidate_sample_id"],
+                train_ids[0],
+            )
+            self.assertEqual(manifest["output"]["trajectory_count"], 2)
+            self.assertEqual(manifest["output"]["decision_example_count"], 4)
+            self.assertEqual(
+                manifest["output"]["sha256"],
+                hashlib.sha256(output_path.read_bytes()).hexdigest(),
+            )
+            self.assertEqual(
+                manifest["sources"]["raw_manifest_sha256"],
+                hashlib.sha256(raw_manifest_path.read_bytes()).hexdigest(),
+            )
+            self.assertEqual(
+                manifest["sources"]["split_manifest_sha256"],
+                hashlib.sha256(split_manifest_path.read_bytes()).hexdigest(),
+            )
+            self.assertEqual(
+                payload["manifest_sha256"],
+                hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+            )
+
+    def test_manifest_rejects_dataset_from_different_candidate_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            self._build_project(root)
+            output_path = root / "data/processed/sft/train.jsonl"
+            output_path.parent.mkdir(parents=True)
+            preflight_module.build_train_dataset(
+                project_root=root,
+                output_path=Path("data/processed/sft/train.jsonl"),
+                sample_count=2,
+                top_k=1,
+                tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+            )
+
+            with self.assertRaisesRegex(ValueError, "does not match trajectories"):
+                preflight_module.build_train_dataset_manifest(
+                    project_root=root,
+                    dataset_path=Path("data/processed/sft/train.jsonl"),
+                    manifest_path=Path("data/manifests/sft_train.json"),
+                    generation_git_commit="a" * 40,
+                    sample_count=1,
+                    top_k=1,
+                    tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+                )
+
+            self.assertFalse((root / "data/manifests/sft_train.json").exists())
+
+    def test_existing_manifest_fails_before_data_or_tokenizer_work(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            dataset_path = root / "data/processed/sft/train.jsonl"
+            dataset_path.parent.mkdir(parents=True)
+            dataset_path.write_text("not read\n", encoding="utf-8")
+            manifest_path = root / "data/manifests/sft_train.json"
+            manifest_path.parent.mkdir(parents=True)
+            manifest_path.write_text("old manifest\n", encoding="utf-8")
+            calls: list[object] = []
+
+            with self.assertRaisesRegex(FileExistsError, "refusing to overwrite"):
+                preflight_module.build_train_dataset_manifest(
+                    project_root=root,
+                    dataset_path=Path("data/processed/sft/train.jsonl"),
+                    manifest_path=Path("data/manifests/sft_train.json"),
+                    generation_git_commit="a" * 40,
+                    tokenizer_factory=lambda *args, **kwargs: calls.append(args),
+                )
+
+            self.assertEqual(calls, [])
+            self.assertEqual(
+                manifest_path.read_text(encoding="utf-8"),
+                "old manifest\n",
+            )
+
+    def test_manifest_paths_and_generation_commit_are_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            dataset_path = root / "data/processed/sft/train.jsonl"
+            dataset_path.parent.mkdir(parents=True)
+            dataset_path.write_text("not read\n", encoding="utf-8")
+            (root / "data/manifests").mkdir(parents=True)
+            calls: list[object] = []
+
+            with self.assertRaisesRegex(ValueError, "full 40-character"):
+                preflight_module.build_train_dataset_manifest(
+                    project_root=root,
+                    dataset_path=Path("data/processed/sft/train.jsonl"),
+                    manifest_path=Path("data/manifests/sft_train.json"),
+                    generation_git_commit="abc123",
+                    tokenizer_factory=lambda *args, **kwargs: calls.append(args),
+                )
+            with self.assertRaisesRegex(ValueError, "inside data/manifests"):
+                preflight_module.build_train_dataset_manifest(
+                    project_root=root,
+                    dataset_path=Path("data/processed/sft/train.jsonl"),
+                    manifest_path=Path("reports/sft_train.json"),
+                    generation_git_commit="a" * 40,
+                    tokenizer_factory=lambda *args, **kwargs: calls.append(args),
+                )
+
+            self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

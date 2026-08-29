@@ -109,6 +109,72 @@ def _resolve_output_path(project_root: Path, output_path: str | Path) -> Path:
     return destination
 
 
+def _resolve_existing_dataset_path(
+    project_root: Path,
+    dataset_path: str | Path,
+) -> Path:
+    """定位仓库``data/processed``中已经发布的SFT JSONL。"""
+    if not isinstance(dataset_path, (str, Path)):
+        raise TypeError("dataset_path must be a string or Path.")
+    relative = Path(dataset_path)
+    if relative.is_absolute() or relative.suffix.lower() != ".jsonl":
+        raise ValueError("dataset_path must be a relative .jsonl path.")
+    source = (project_root / relative).resolve()
+    processed_root = (project_root / "data/processed").resolve()
+    try:
+        source.relative_to(processed_root)
+    except ValueError as error:
+        raise ValueError(
+            "dataset_path must stay inside data/processed: "
+            f"{dataset_path}"
+        ) from error
+    if not source.is_file() or source.is_symlink():
+        raise FileNotFoundError(
+            f"SFT dataset does not exist as a regular file: {source}"
+        )
+    return source
+
+
+def _resolve_manifest_output_path(
+    project_root: Path,
+    manifest_path: str | Path,
+) -> Path:
+    """把可提交Manifest限制在``data/manifests``并拒绝覆盖。"""
+    if not isinstance(manifest_path, (str, Path)):
+        raise TypeError("manifest_path must be a string or Path.")
+    relative = Path(manifest_path)
+    if relative.is_absolute() or relative.suffix.lower() != ".json":
+        raise ValueError("manifest_path must be a relative .json path.")
+    destination = (project_root / relative).resolve()
+    manifest_root = (project_root / "data/manifests").resolve()
+    try:
+        destination.relative_to(manifest_root)
+    except ValueError as error:
+        raise ValueError(
+            "manifest_path must stay inside data/manifests: "
+            f"{manifest_path}"
+        ) from error
+    if not destination.parent.is_dir():
+        raise FileNotFoundError(
+            f"SFT Manifest directory does not exist: {destination.parent}"
+        )
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"refusing to overwrite SFT Manifest: {destination}")
+    return destination
+
+
+def _normalize_git_commit(value: str) -> str:
+    """要求记录完整40位Git提交，避免短哈希以后产生歧义。"""
+    if not isinstance(value, str):
+        raise TypeError("generation_git_commit must be a string.")
+    normalized = value.strip().lower()
+    if len(normalized) != 40 or any(
+        character not in "0123456789abcdef" for character in normalized
+    ):
+        raise ValueError("generation_git_commit must be a full 40-character Git SHA.")
+    return normalized
+
+
 def _validate_runtime_parameters(top_k: int, max_length: int) -> None:
     """在读取数据和加载Tokenizer前拒绝非法运行参数。"""
     for field_name, value in (
@@ -396,8 +462,169 @@ def build_train_dataset(
     }
 
 
+def build_train_dataset_manifest(
+    *,
+    dataset_path: str | Path,
+    manifest_path: str | Path,
+    generation_git_commit: str,
+    project_root: Path = PROJECT_ROOT,
+    sample_count: int = 200,
+    top_k: int = SFT_V1_TOP_K,
+    max_length: int = SFT_V1_MAX_LENGTH,
+    tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
+) -> dict[str, object]:
+    """重构固定Train前缀并为完全一致的现有JSONL发布Manifest。"""
+    project_root = project_root.resolve()
+    source = _resolve_existing_dataset_path(project_root, dataset_path)
+    destination = _resolve_manifest_output_path(project_root, manifest_path)
+    normalized_commit = _normalize_git_commit(generation_git_commit)
+    _validate_runtime_parameters(top_k, max_length)
+
+    prepared = prepare_preflight_inputs(
+        project_root=project_root,
+        sample_count=sample_count,
+    )
+    tokenizer = tokenizer_factory(
+        DEFAULT_MODEL_ID,
+        revision=DEFAULT_MODEL_REVISION,
+        local_files_only=True,
+    )
+    rebuilt = build_heuristic_sft_batch(
+        prepared.inputs,
+        tokenizer=tokenizer,
+        top_k=top_k,
+        max_length=max_length,
+    )
+    restored = tuple(
+        iter_sft_trajectories_jsonl(source, expected_split=SFTSplit.TRAIN)
+    )
+    if not restored:
+        raise ValueError("SFT dataset must contain at least one trajectory.")
+    if restored != rebuilt.trajectories:
+        raise ValueError(
+            "existing SFT dataset does not match trajectories rebuilt from "
+            "the declared source and parameters."
+        )
+
+    # 严格Reader保证对象合法；这里再要求磁盘每行就是规范Serializer输出，
+    # 防止语义相同但字节不同的JSON让文件哈希和复现实验产生歧义。
+    raw_text = source.read_text(encoding="utf-8")
+    raw_lines = raw_text.splitlines()
+    if not raw_text.endswith("\n") or len(raw_lines) != len(restored) or any(
+        line != trajectory.to_json()
+        for line, trajectory in zip(raw_lines, restored, strict=True)
+    ):
+        raise ValueError("SFT dataset lines are not canonical serialized JSON.")
+
+    summary_payload = rebuilt.summary.to_payload()
+    decision_example_count = sum(
+        len(item.trajectory.steps) for item in restored
+    )
+    if (
+        summary_payload["accepted_count"] != len(restored)
+        or summary_payload["accepted_decision_example_count"]
+        != decision_example_count
+    ):
+        raise RuntimeError(
+            "SFT dataset counts do not match rebuilt batch statistics."
+        )
+
+    source_values = {
+        (
+            item.source.builder,
+            item.source.data_revision,
+            item.source.prompt_version,
+        )
+        for item in restored
+    }
+    expected_source = prepared.inputs[0].source
+    if source_values != {
+        (
+            HEURISTIC_BUILDER_NAME,
+            expected_source.data_revision,
+            REACT_PROMPT_VERSION,
+        )
+    }:
+        raise ValueError("SFT dataset contains unexpected source provenance.")
+
+    payload: dict[str, object] = {
+        "schema_version": 1,
+        "artifact": {
+            "name": source.stem,
+            "type": "canonical_sft_trajectory_jsonl",
+            "purpose": "sft_smoke_test",
+        },
+        "sources": {
+            "raw_manifest": RAW_MANIFEST_PATH.as_posix(),
+            "raw_manifest_sha256": prepared.raw_manifest_sha256,
+            "split_manifest": SPLIT_MANIFEST_PATH.as_posix(),
+            "split_manifest_sha256": prepared.split_manifest_sha256,
+            "dataset_revision": expected_source.data_revision,
+            "project_split": SFTSplit.TRAIN.value,
+        },
+        "selection": {
+            "method": "project_train_prefix",
+            "candidate_count": len(prepared.inputs),
+            "project_train_size": prepared.project_train_size,
+            "first_candidate_sample_id": prepared.inputs[0].source.sample_id,
+            "last_candidate_sample_id": prepared.inputs[-1].source.sample_id,
+        },
+        "construction": {
+            "builder": HEURISTIC_BUILDER_NAME,
+            "prompt_version": REACT_PROMPT_VERSION,
+            "model_id": DEFAULT_MODEL_ID,
+            "model_revision": DEFAULT_MODEL_REVISION,
+            "model_usage": "tokenizer_only",
+            "top_k": top_k,
+            "max_search_calls": 2,
+            "max_length": max_length,
+            "generation_git_commit": normalized_commit,
+        },
+        "output": {
+            "path": source.relative_to(project_root).as_posix(),
+            "format": "jsonl",
+            "trajectory_count": len(restored),
+            "decision_example_count": decision_example_count,
+            "first_accepted_sample_id": restored[0].source.sample_id,
+            "last_accepted_sample_id": restored[-1].source.sample_id,
+            "size_bytes": source.stat().st_size,
+            "sha256": _file_sha256(source),
+        },
+        "statistics": summary_payload,
+    }
+
+    # 和数据发布一样：先完整写入、fsync并回读，再用硬链接防止并发覆盖。
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+        dir=destination.parent,
+        prefix=f".{destination.name}.",
+        suffix=".staging",
+        delete=False,
+    ) as stream:
+        staging_path = Path(stream.name)
+        json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        if _load_json_object(staging_path) != payload:
+            raise RuntimeError("SFT Manifest staging readback does not match payload.")
+        os.link(staging_path, destination)
+    finally:
+        staging_path.unlink(missing_ok=True)
+
+    return {
+        "manifest_path": destination.relative_to(project_root).as_posix(),
+        "manifest_sha256": _file_sha256(destination),
+        "manifest_written": True,
+        **payload,
+    }
+
+
 def main() -> None:
-    """默认只读预检；显式指定输出路径时才发布训练轨迹。"""
+    """默认只读预检；显式路径进入数据或Manifest发布模式。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--sample-count",
@@ -406,18 +633,56 @@ def main() -> None:
     )
     parser.add_argument("--top-k", type=int, default=SFT_V1_TOP_K)
     parser.add_argument("--max-length", type=int, default=SFT_V1_MAX_LENGTH)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--output-path",
         type=Path,
         help="相对仓库根目录的JSONL路径；省略时保持只读预检",
     )
+    mode.add_argument(
+        "--dataset-path",
+        type=Path,
+        help="为已存在的data/processed SFT JSONL生成Manifest",
+    )
+    parser.add_argument(
+        "--manifest-path",
+        type=Path,
+        help="Manifest模式中位于data/manifests内的新JSON路径",
+    )
+    parser.add_argument(
+        "--generation-git-commit",
+        help="Manifest模式中记录的数据生成提交，必须是完整40位SHA",
+    )
     args = parser.parse_args()
     sample_count = args.sample_count
     if sample_count is None:
-        sample_count = 10 if args.output_path is None else 200
+        sample_count = (
+            10
+            if args.output_path is None and args.dataset_path is None
+            else 200
+        )
     if sample_count <= 0 or args.top_k <= 0 or args.max_length <= 0:
         parser.error("--sample-count, --top-k and --max-length must be positive")
-    if args.output_path is None:
+    if args.dataset_path is not None:
+        if args.manifest_path is None or args.generation_git_commit is None:
+            parser.error(
+                "--dataset-path requires --manifest-path and "
+                "--generation-git-commit"
+            )
+        payload = build_train_dataset_manifest(
+            dataset_path=args.dataset_path,
+            manifest_path=args.manifest_path,
+            generation_git_commit=args.generation_git_commit,
+            sample_count=sample_count,
+            top_k=args.top_k,
+            max_length=args.max_length,
+        )
+        pass_marker = "heuristic_sft_train_manifest_build=PASS"
+    elif args.manifest_path is not None or args.generation_git_commit is not None:
+        parser.error(
+            "--manifest-path and --generation-git-commit require --dataset-path"
+        )
+    elif args.output_path is None:
         payload = run_preflight(
             sample_count=sample_count,
             top_k=args.top_k,

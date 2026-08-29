@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-29（Asia/Shanghai）
-> **当前里程碑：** M5 首个固定Train前200条SFT Smoke Test JSONL已生成并通过独立审计；准备补充可追溯Manifest
+> **当前里程碑：** M5 首个SFT Smoke Test JSONL及可追溯Manifest已完成；准备实现流式Decision Example数据加载层
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与边界扫描冻结`heuristic_gold_v1`。固定Train前200条真实Tokenizer诊断支持SFT v1采用Top-K=3、最大长度4K；受控入口已经在服务器生成首个真实Smoke Test JSONL：200道候选题接受169条完整轨迹，训练时可展开407个Decision Example，文件经独立严格回读、唯一性、来源版本、规范序列化和SHA256检查通过。该文件位于Git忽略的数据目录，尚未生成对应的版本化Manifest。LoRA显存Smoke Test、正式训练和GRPO仍未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与边界扫描冻结`heuristic_gold_v1`。固定Train前200条真实Tokenizer诊断支持SFT v1采用Top-K=3、最大长度4K；受控入口已经在服务器生成首个真实Smoke Test JSONL：200道候选题接受169条完整轨迹，训练时可展开407个Decision Example。可提交Manifest已经把该Git忽略文件与Raw/Split Manifest、数据revision、固定Train前缀、构造参数、生成提交、统计和文件SHA256绑定，并通过重新构造逐条一致及独立审计。LoRA数据加载层、显存Smoke Test、正式训练和GRPO仍未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -161,6 +161,7 @@
 - 扩展启发式SFT批量结果：新增`HeuristicSFTBatchResult`同时保存已接受`CanonicalSFTTrajectory`与原轻量Summary，并要求轨迹样本ID严格等于accepted Outcome ID且顺序一致；构造/质量拒绝不会进入可落盘轨迹。原`summarize_heuristic_sft_batch`保留兼容接口但统一委托新入口，真实前200条结果仍为169条轨迹、407个Decision Example。SFT v1 Top-K=3与4K提取为共享常量，批量API和预检CLI默认值不再与项目文档漂移。
 - 实现受控Train JSONL生成入口：默认命令继续只读；只有显式`--output-path`才进入写入模式，路径必须是仓库`data/processed/`内已有父目录中的`.jsonl`文件。入口在读取真实数据和加载Tokenizer前拒绝已有目标；accepted轨迹先原子写入同目录staging文件，再以Train Split严格回读并核对数量、顺序、内容ID和Summary，最后通过不覆盖目标的硬链接原子发布。并发出现同名目标、回读不一致或其他异常均不发布且清理staging；只读/输出模式省略样本数时分别默认10/200。
 - 在服务器生成首个固定Train前200条真实SFT Smoke Test JSONL：Top-K=3、最大长度4K，200条候选中接受169条Canonical Trajectory，可展开407个Decision Example；100条轨迹搜索1次、69条搜索2次。独立审计确认169行、169个唯一轨迹ID和样本ID、全部来源为Train/`heuristic_gold_v1`/固定数据revision/`react_agent_v1`，逐行内容等于Canonical Serializer结果；文件大小1,553,467字节，SHA256为`67dccf269c212bb4f25bddbd9cc98f259f48503cd750229f39dd53660e3f297e`。这是训练前数据验收，不是SFT效果或Checkpoint。
+- 实现并生成首个SFT数据Manifest：Manifest模式只接受`data/processed/`内现有JSONL和`data/manifests/`内新JSON路径，要求完整40位生成提交；重新验证Raw/Split Manifest与Parquet、重构固定Train前缀，并要求现有169条轨迹与重构结果逐条相等、每行等于Canonical Serializer且以换行结尾后才无覆盖发布。真实Manifest记录200条候选、169条轨迹、407个Decision Example、31条构造拒绝、Tokenizer-only模型用途、数据生成提交`e56ec8e70d16c9a39295aeef3555ab6ba81609e5`及所有来源/产物哈希；文件SHA256为`cdde1bf579ec1c38e5e91974b4ab556520bdaf5749b01ebf5e9fda7830dc06d4`。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -211,7 +212,8 @@
 | SFT Train只读预检 | 项目Train顺序由官方Train ID按M1固定SHA256规则重建，并逐Split核对Manifest数量与ID哈希；数据文件先核对大小和SHA256。只加载固定Qwen Tokenizer并打印内存摘要，不写JSONL。前200条K=3/4K接受169条、拒绝31条，最长3,021 Token；当前候选配置需在正式LoRA前通过24GB GPU显存Smoke Test |
 | SFT Trajectory JSONL | 一行保存一条完整`CanonicalSFTTrajectory`，不重复落盘派生Decision Example；单文件Split固定，轨迹ID与样本ID均唯一。写入使用同目录临时文件、`fsync`和原子替换，失败保留旧文件；读取重新执行Canonical Schema并检查严格JSON、行号、唯一性和期望Split |
 | SFT Train生成入口 | 默认保持只读；显式输出只能位于`data/processed/`且使用`.jsonl`。先构造并验收staging，再以不覆盖硬链接发布最终目标；已有文件、并发同名文件或回读不一致都不会被覆盖/发布。返回来源Manifest哈希、固定模型/Prompt参数、Summary、轨迹数和文件SHA256 |
-| 首个SFT Smoke数据 | 固定项目Train顺序前200条候选、Top-K=3、4K，接受169条完整轨迹并可展开407个Decision Example；原始JSONL留在服务器`data/processed/`且受Git忽略，代码仓库下一步保存其来源、配置、统计和文件哈希Manifest。该小批数据只用于数据加载与LoRA工程Smoke Test，不代表正式SFT规模或效果 |
+| 首个SFT Smoke数据 | 固定项目Train顺序前200条候选、Top-K=3、4K，接受169条完整轨迹并可展开407个Decision Example；原始JSONL留在服务器`data/processed/`且受Git忽略，可提交Manifest保存来源、配置、生成提交、统计和文件哈希。该小批数据只用于数据加载与LoRA工程Smoke Test，不代表正式SFT规模或效果 |
+| SFT数据Manifest | 不手工抄写不可验证的统计；Manifest入口用声明参数重新构造候选轨迹，要求现有JSONL与重构结果逐条、逐字节协议一致，再以staging回读和硬链接无覆盖发布。Manifest本身纳入Git，训练数据本体继续受Git忽略 |
 | Agent Prompt | 固定英文System消息声明严格Search/Answer JSON协议；User消息由活动Trajectory确定性生成，只含Question、预算、历史Query和真实可见Evidence；不可引用`doc_id`不进入Prompt，句子显式标记`evidence_id=`并要求完整复制；不暴露Gold标签，终止轨迹不再渲染下一步 |
 | Qwen生成接口 | 固定Qwen2.5-3B-Instruct revision，BF16单设备离线加载；同一模型实例供多步复用，贪心生成且不修补原始输出；返回输入/生成Token计数，物理卡在进程启动时选择，类内只使用逻辑设备 |
 | 多步Agent Runner | 只接受干净初始Trajectory；每步执行Prompt→Generate→M3 Step→Append，Environment终止后不再生成；独立`max_steps`只作为Runner保护性截停并与Environment终止分开记录，Token按每轮完整Prompt与新增输出累计 |
@@ -282,20 +284,21 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**为首个真实SFT Smoke Test JSONL生成可追溯Manifest。**
+**实现从Canonical JSONL流式派生Tokenized Decision Example的数据加载层。**
 
-真实JSONL受Git忽略，因此下一步新增一份小型、可提交的Manifest，记录输入Raw/Split Manifest哈希、数据revision、固定Train前缀范围、builder/prompt/model版本、Top-K、长度上限、接受/拒绝统计、输出相对路径、字节数和SHA256。Manifest必须通过代码从真实文件与固定输入重新核对，不能手工复制一份无法验证的数字；完成后再实现流式Decision Example数据加载层。
+训练器不应直接把一行完整Trajectory当成一个监督样本。下一步实现一个惰性迭代入口：严格读取Train JSONL，按轨迹顺序和动作顺序展开Decision Example，复用现有真实Chat Template与Assistant-only Loss Mask生成`input_ids/attention_mask/labels`，并保留trajectory/sample/decision位置用于错误定位。先使用Fake Tokenizer验证顺序、数量、只监督Assistant目标和超长失败，再用真实Smoke数据确认169条轨迹恰好产生407项；本步仍不启动LoRA训练。
 
 ## 8. 接下来三到五项任务
 
-1. 为首个真实SFT文件生成并校验可追溯Manifest；
-2. 实现从Canonical JSONL流式派生Tokenized Decision Example的数据加载层；
-3. 为数据加载层补充顺序、Loss Mask、长度和失败边界测试；
+1. 实现从Canonical JSONL流式派生Tokenized Decision Example的数据加载层；
+2. 为数据加载层补充顺序、Loss Mask、长度和失败边界测试；
+3. 用真实169条轨迹验证恰好流式产生407项且Manifest/文件哈希一致；
 4. 在正式LoRA配置前用单张24GB RTX 4090验证4K Token显存可行性；
 5. 根据Smoke Test结果确定第一版LoRA配置与更大规模SFT数据生成计划。
 
 ## 9. 最近一次测试或实验结果
 
+- SFT Manifest入口新增4项定向测试：只有重构轨迹逐条等于现有JSONL时才发布Manifest；候选前缀不一致不留产物；已有Manifest在数据/Tokenizer工作前拒绝覆盖；数据/Manifest路径和完整Git SHA边界严格检查。服务器隐藏GPU全量回归`310/310`通过，`pip check`无损坏依赖，CLI新参数检查通过。真实Manifest生成重新处理200条候选并再次得到169条轨迹/407个Decision Example，耗时11.28秒、峰值RSS 2,264,036KiB；独立审计核对JSONL、Raw/Split Manifest哈希、统计、完整生成提交和末尾换行，Manifest为2,329字节，SHA256为`cdde1bf579ec1c38e5e91974b4ab556520bdaf5749b01ebf5e9fda7830dc06d4`，无staging残留。该结果是数据追溯验收，不是模型效果。
 - 服务器在提交`e56ec8e`上隐藏GPU运行受控生成入口，使用固定Train前200条候选、Top-K=3和4K产生`data/processed/sft/heuristic_gold_v1/train_first200_top3_4k.jsonl`。200条中接受169条，构造拒绝31条、质量拒绝0条；100条为一次Search、69条为两次Search，分别展开2或3个动作监督，共407个Decision Example，Token最大3,021。生成耗时12.05秒、峰值RSS 2,314,376KiB。独立读取流程再次验证169行、Train Split、169个唯一轨迹/样本ID、固定builder/data revision/prompt version、Canonical逐行一致性和搜索分布；文件大小1,553,467字节，SHA256为`67dccf269c212bb4f25bddbd9cc98f259f48503cd750229f39dd53660e3f297e`，目录无staging残留，服务器`git status --short`为空。该结果仅证明数据生产链路通过，不是模型训练效果。
 - 受控Train JSONL入口新增4项定向测试并与原4项预检测试合计8项：两条临时真实Parquet输入成功构造、staging严格回读并发布两个Canonical对象，文件SHA256与返回值一致；已有目标在数据/Tokenizer工作前失败且旧内容不变；模拟staging回读不一致后最终目标不存在且无临时残留；`data/processed/`外路径在任何数据工作前被拒绝。服务器隐藏GPU全量回归`306/306`通过，`pip check`无损坏依赖，CLI帮助检查通过；测试只写自动清理的临时目录，尚未生成服务器真实SFT文件。
 - 启发式批量结果新增2项定向测试并调整1项质量拒绝测试：混合输入只返回两个accepted Canonical轨迹且保持原顺序，第三条构造拒绝只存在于Summary；手工制造轨迹/Summary ID错配会立即失败；质量超长时轨迹元组为空。批量和预检共10项定向测试通过，服务器隐藏GPU全量回归`302/302`通过，`pip check`无损坏依赖。随后省略Top-K/长度CLI参数运行真实前200条，代码默认值正确为3/4096，结果仍为169条accepted、407个Decision Example和最长3,021 Token；未写JSONL或使用GPU。
@@ -545,8 +548,9 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `tests/test_sft_batch.py`：一次/两次Search接受、构造/质量拒绝分层、Canonical轨迹顺序与Summary一致性、Token统计、模板错误传播和批次输入边界测试。
 - `src/budgetrag/training/sft_jsonl.py`：同Split Canonical SFT轨迹的原子JSONL写入、严格流式恢复、双重去重和期望Split检查。
 - `tests/test_sft_jsonl.py`：正常往返、中断/空写保护、重复轨迹/样本、Split混用、严格JSON、Payload篡改和准确行号测试。
-- `scripts/preflight_heuristic_sft_train.py`：校验固定数据来源与Train顺序；默认只读汇总，显式输出时执行Canonical批量构造、staging严格回读、无覆盖发布并返回文件哈希。
-- `tests/test_preflight_heuristic_sft_train.py`：固定Train前缀、Manifest/Parquet完整性、默认只读、受控发布、防覆盖、输出目录限制、回读失败清理和Tokenizer边界测试。
+- `scripts/preflight_heuristic_sft_train.py`：校验固定数据来源与Train顺序；默认只读汇总，显式输出时构造并无覆盖发布Canonical JSONL，Manifest模式重新构造并核对现有JSONL后无覆盖发布可追溯记录。
+- `tests/test_preflight_heuristic_sft_train.py`：固定Train前缀、Manifest/Parquet完整性、默认只读、数据/Manifest受控发布、防覆盖、路径限制、重构一致性、回读失败清理和Tokenizer边界测试。
+- `data/manifests/sft_heuristic_gold_v1_train_first200_top3_4k.json`：首个真实SFT Smoke数据的来源、选择范围、构造参数、生成提交、接受/拒绝统计及JSONL大小和SHA256；纳入Git。
 - 服务器`data/processed/sft/heuristic_gold_v1/train_first200_top3_4k.jsonl`：首个真实Train SFT Smoke Test数据，保存169条Canonical Trajectory，可派生407个Decision Example；受Git忽略，以SHA256和后续Manifest追溯。
 - `src/budgetrag/training/heuristic_builder.py`：`heuristic_gold_v1`原问题Search、Gold后连接、一次/两次Search成功路径、带span/步骤/Evidence来源的第二Query候选及稳定拒绝结果。
 - `tests/test_heuristic_builder.py`：一次/两次Search成功与失败、Evidence合并、首次检索隔离、Question/Observation候选来源、无/多候选、ungrounded和预算边界测试。
@@ -818,6 +822,12 @@ CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src pyt
 
 ```bash
 CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --sample-count 200 --top-k 3 --max-length 4096 --output-path data/processed/sft/heuristic_gold_v1/train_first200_top3_4k.jsonl
+```
+
+当前SFT Smoke数据Manifest生成命令（目标已存在，入口会拒绝覆盖；仅作运行记录）：
+
+```bash
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --sample-count 200 --top-k 3 --max-length 4096 --dataset-path data/processed/sft/heuristic_gold_v1/train_first200_top3_4k.jsonl --manifest-path data/manifests/sft_heuristic_gold_v1_train_first200_top3_4k.json --generation-git-commit e56ec8e70d16c9a39295aeef3555ab6ba81609e5
 ```
 
 当前 Debug Retriever 语料构建命令：
