@@ -134,7 +134,7 @@ Distractor 的每题候选池只有3～10个段落，第一版使用标准库实
 
 ### Qwen2.5-3B-Instruct
 
-主模型确定为 `Qwen/Qwen2.5-3B-Instruct`。单张 24GB RTX 4090 已足以完成基础推理，并适合从 BF16 LoRA 开始验证 SFT；显存紧张时再使用 4-bit QLoRA。GRPO 可先采用一张卡训练 Policy、另一张卡运行 rollout/vLLM 的分工，随后根据实测决定是否利用更多空闲卡并行生成或训练。正式主线保持 3B，1.5B 可用于 Smoke Test，7B 只在主线完成且资源实测允许时尝试，14B 及以上不在当前范围。第一轮上下文从 2K 起步，稳定后再尝试 4K，不以模型的最大上下文作为训练目标。
+主模型确定为 `Qwen/Qwen2.5-3B-Instruct`。单张 24GB RTX 4090 已足以完成基础推理，并适合从 BF16 LoRA 开始验证 SFT；显存紧张时再使用 4-bit QLoRA。GRPO 可先采用一张卡训练 Policy、另一张卡运行 rollout/vLLM 的分工，随后根据实测决定是否利用更多空闲卡并行生成或训练。正式主线保持 3B，1.5B 可用于 Smoke Test，7B 只在主线完成且资源实测允许时尝试，14B 及以上不在当前范围。Agent与Baseline开发从2K上下文起步；固定Train前200条真实Tokenizer诊断表明2K会不成比例地过滤两次Search轨迹，因此SFT v1采用Top-K=3、最大序列长度4K的候选配置。正式批量训练前仍须用单张24GB RTX 4090完成LoRA显存Smoke Test，不以模型的最大上下文作为训练目标。
 
 ### 服务器 GPU 使用策略
 
@@ -191,7 +191,7 @@ Smoke Test：200～500 条
 
 第一版在磁盘中保存一条完整、合法、可回放的Canonical Trajectory，并在训练加载时把每个决策位置展开为独立的“当前Trajectory前缀 → 下一个Action”样本。输入消息必须复用推理时的`render_agent_messages`，目标文本必须复用严格Action Serializer；只对目标Assistant Action及结束Token计算Loss，System、Question、预算、历史Query和Observation Token全部Mask为`-100`。这样一条`Search→Search→Answer`轨迹产生三个监督样本，同时避免训练和推理协议漂移。
 
-Gold Answer和Supporting Facts只允许用于离线轨迹构造、过滤、最终Answer标签及Evidence校验，不能进入System/User输入。目标Search Query中的关键实体必须来源于Question或此前可见Observation，不能把尚未暴露的Gold标题直接复制为Query。当前200条Debug不进入正式SFT训练；训练轨迹来自独立Train ID，Internal Validation不参与参数更新，项目Test不用于构造轨迹或选择配置。第一轮上下文上限为2K Token，超长样本先过滤统计，不做可能删除目标Action或被引Evidence的静默截断。具体Schema与合成示例见`reports/sft/sft_trajectory_schema_v1.md`。
+Gold Answer和Supporting Facts只允许用于离线轨迹构造、过滤、最终Answer标签及Evidence校验，不能进入System/User输入。目标Search Query中的关键实体必须来源于Question或此前可见Observation，不能把尚未暴露的Gold标题直接复制为Query。当前200条Debug不进入正式SFT训练；训练轨迹来自独立Train ID，Internal Validation不参与参数更新，项目Test不用于构造轨迹或选择配置。SFT v1最大序列长度为4K Token，超过上限的样本先过滤统计，不做可能删除目标Action或被引Evidence的静默截断。该上限来自固定Train前200条真实Tokenizer诊断：Top-K=3时可构造的169条轨迹在4K下全部通过、最长Decision Example为3,021 Token；2K会过滤26条轨迹，其中25条为两次Search轨迹，造成明显行为分布偏差。具体Schema与合成示例见`reports/sft/sft_trajectory_schema_v1.md`。
 
 ## 10. Reward 设计
 

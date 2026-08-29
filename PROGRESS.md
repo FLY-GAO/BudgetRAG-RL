@@ -1,12 +1,12 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-29（Asia/Shanghai）
-> **当前里程碑：** M5 固定Train前200条真实Tokenizer只读预检已完成；准备诊断Top-K与2K边界
+> **当前里程碑：** M5 已依据固定Train前200条确定SFT v1数据配置（Top-K=3、4K）；准备批量JSONL文件层
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与边界扫描冻结`heuristic_gold_v1`。单样本构造器、质量过滤与批量汇总API均已完成；只读入口已校验项目Train固定顺序，并使用真实Qwen Tokenizer完成前200条Top-K=3、2K预检：143条轨迹被接受、31条构造拒绝、26条因超长质量拒绝。当前71.5%接受率证明真实批量链路可运行，但13%的候选因2K边界损失，Top-K与长度上限尚未冻结。轨迹JSONL和LoRA训练仍未开始，GRPO未开始，没有Checkpoint。
+项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已固定Canonical Trajectory、Decision Example和Assistant-only Loss Mask，并用真实Bridge/Comparison样本与边界扫描冻结`heuristic_gold_v1`。单样本构造器、质量过滤与批量汇总API均已完成；固定Train前200条真实Tokenizer诊断比较了Top-K=2/3/4与2K/4K边界。结果支持SFT v1采用Top-K=3、最大长度4K：169条可构造轨迹全部通过，共407个Decision Example，最长3,021 Token；相比2K保留了25条原本会被偏置过滤的两次Search轨迹。批量JSONL、LoRA显存Smoke Test和正式训练仍未开始，GRPO未开始，没有Checkpoint。
 
 ## 2. 已完成事项
 
@@ -156,6 +156,7 @@
 - 实现Canonical SFT统一质量过滤：对构造成功轨迹独立重算Answer EM/F1与Citation Evidence EM/F1，要求Answer和Evidence均精确匹配Gold；首个Search必须等于原问题，后续Query必须可逐字定位到Question或此前Observation且不得重复。每个Decision Example继续复用真实Chat Template生成Assistant-only Labels；超过2K返回结构化`example_too_long`，模板前缀/EOS等协议错误不会被误吞为数据拒绝。真实Bridge样本证明Top-K=5会产生2,993 Token超长样本，而Top-K=3最长1,819 Token并通过；该单例支持v1先采用Top-K=3，但仍需批量统计验证。
 - 实现启发式SFT纯批量汇总层：每题显式接收来源、Question、Gold标签和独立候选文档，按固定顺序执行一次Search构造、必要时第二次Search、再执行质量过滤。轻量Outcome区分`accepted/build_rejected/quality_rejected`，保留实际Search Calls、完整Decision Example数和已完成Token长度；批次摘要给出接受率、构造/质量拒绝原因、一次/两次Search接受数，以及已接受样本Token长度的min/mean/P50/P90/max。构造拒绝不伪装成质量失败，模板协议错误也不会被批处理吞掉；本步没有读取真实Train或写JSONL。
 - 实现并扩展固定Train前缀只读预检入口：校验Raw/Split Manifest及Parquet大小和SHA256，使用M1固定哈希规则重建85,247条项目Train顺序，排除Debug、Internal Validation和项目Test后读取首N条；固定Qwen2.5-3B-Instruct revision、`react_agent_v1`、Top-K=3和2K上限，只加载真实Tokenizer并调用既有批量汇总。前200条接受143条，其中99条一次Search、44条两次Search，共展开330个Decision Example；31条构造拒绝、26条因超长质量拒绝。运行耗时11.19秒、峰值RSS约2.49GiB，预检前后`outputs/`文件数均为53，没有写轨迹或训练样本。
+- 完成固定Train前200条Top-K/长度诊断并冻结SFT v1候选参数：2K下Top-K=2/3/4分别接受145/143/125条，构造拒绝50/31/21条，超长拒绝5/26/54条；K=2明显增加证据不足和两次Search，K=4明显增加上下文长度。Top-K=3放宽到4K后169条可构造轨迹全部通过，一次/两次Search为100/69条，共407个Decision Example，Token P90/max为1,910/3,021。2K几乎不影响一次Search轨迹，却过滤25/69条两次Search轨迹，因此采用Top-K=3与4K以避免训练行为偏置；正式LoRA前仍需GPU显存Smoke Test。
 - 清理仅含 `.gitkeep` 的占位结构：删除 `configs/`、`outputs/`、`reports/` 以及尚未实现的 Agent/Retriever/Training 等源码子目录；保留当前 M1 使用的 `data/`、`scripts/`、`src/budgetrag/datasets/` 和近期测试目录，且不再追踪空目录。
 - 修正 `.gitignore` 中过宽的 `datasets/` 规则为根目录限定的 `/datasets/`，避免误忽略未来的 `src/budgetrag/datasets/` Python 模块。
 - 修正服务器同步脚本的排除规则，使其只排除仓库根目录的大型数据/输出目录，不再误排除 `src/budgetrag/datasets/`；本地归档内容检查和服务器同步后结构检查均通过。
@@ -195,15 +196,15 @@
 | Trajectory JSONL | 一行一条版本化轨迹；同目录临时文件写完并`fsync`后使用`os.replace`原子替换；读取使用Iterator并对错误附带文件和行号，不允许空行或宽松JSON |
 | Canonical SFT包装 | 复用M3 Trajectory作为唯一行为事实；来源层保存sample ID、Train/Validation Split、builder/data/prompt版本，并生成全量SHA256内容ID；只接受规范Serializer产生且最终ANSWERED的正向轨迹。基础Schema不读取Gold或判断答案质量，后续过滤器负责Answer/Evidence与Query泄漏检查 |
 | SFT Decision Example | 完整Canonical Trajectory仍是唯一事实来源；第N个临时样本只含前N-1步的Trajectory前缀，并分别复用推理Prompt Renderer和Action Serializer派生System/User输入及Assistant目标。所有步骤继承父轨迹来源与Split，不把派生Prompt重复落盘 |
-| SFT Tokenization/Loss Mask | 对同一Decision Example分别生成Assistant开始前缀和含目标的完整Chat Template Token，以严格前缀差分定位目标；只监督Action及后缀内唯一EOS，其余Labels为`-100`。当前Qwen模板内置Assistant Mask不可用；超过2K样本直接拒绝并统计，不静默截断 |
-| `heuristic_gold_v1` | 先用原问题Search；离线Gold后连接判断可见Evidence，充分则立即Answer。证据不足时第二Query的实体/关系必须来自Question或已见Observation；第二次检索补齐Gold后才能Answer。无法构造无泄漏Query、两次后仍不完整、动作/引用/2K检查失败均拒绝，不用隐藏Gold修补；v1最多两次Search |
+| SFT Tokenization/Loss Mask | 对同一Decision Example分别生成Assistant开始前缀和含目标的完整Chat Template Token，以严格前缀差分定位目标；只监督Action及后缀内唯一EOS，其余Labels为`-100`。当前Qwen模板内置Assistant Mask不可用；超过配置上限的样本直接拒绝并统计，不静默截断。SFT v1上限已由2K预检提升为4K |
+| `heuristic_gold_v1` | 先用原问题Search；离线Gold后连接判断可见Evidence，充分则立即Answer。证据不足时第二Query的实体/关系必须来自Question或已见Observation；第二次检索补齐Gold后才能Answer。无法构造无泄漏Query、两次后仍不完整、动作/引用/配置长度检查失败均拒绝，不用隐藏Gold修补；v1最多两次Search |
 | 启发式构造结果 | 成功和拒绝都保留真实执行的Trajectory。成功结果必须包含同一Canonical SFT Trajectory；原问题检索证据不足时保持活动的一步轨迹，并显式保存`incomplete_evidence_after_original_query`及缺失Gold坐标，供第二Query分支和批量统计复用 |
 | 第二Query候选 | v1只接受缺失Gold标题的完整字面形式，并且Query必须逐字等于Question或已见Observation中的可定位字符切片；保存来源类型、字符区间、步骤和可选Evidence ID。完整标题未出现时标记ungrounded，不用别名推断或隐藏Gold补全。来源合法与检索成功分开验收 |
 | 第二次Search | 只在恰好一个grounded候选时执行；无候选/多候选不猜测。第二次Search后合并两次Observation，再按完整Gold坐标验收；覆盖完整才Answer，否则以`incomplete_evidence_after_second_query`拒绝并保留两次Search。`heuristic_gold_v1`固定总搜索预算2 |
-| SFT质量过滤 | 构造成功不等于允许训练；入库前独立要求Answer EM=1、Citation Evidence EM=1、首Query等于原问题、后续Query有可见来源且不重复，并用固定Qwen Chat Template检查Assistant监督和2K上限。只有预期的超长样本转为结构化拒绝，模板/API协议错误必须让流程失败 |
-| SFT v1 Retriever Top-K | 第一版批量预检先使用Top-K=3：真实两跳Bridge样本在K=5时最后一个Decision Example为2,993 Token，在K=3时最长1,819 Token并通过2K门槛。该决定是单例工程依据，不是数据集统计；批量接受率和检索覆盖仍需验证 |
+| SFT质量过滤 | 构造成功不等于允许训练；入库前独立要求Answer EM=1、Citation Evidence EM=1、首Query等于原问题、后续Query有可见来源且不重复，并用固定Qwen Chat Template检查Assistant监督和SFT v1的4K上限。只有预期的超长样本转为结构化拒绝，模板/API协议错误必须让流程失败 |
+| SFT v1 Retriever Top-K | 固定Train前200条2K对照中，K=2/3/4的构造拒绝为50/31/21条、超长拒绝为5/26/54条；K=2证据不足且两搜比例过高，K=4长度压力明显。K=3在覆盖、长度和一搜/两搜行为之间更平衡，因此SFT v1固定Top-K=3 |
 | SFT批量汇总 | 批量层只组合已有单条构造器和质量过滤器，不复制规则；构造拒绝与质量拒绝分开计数，已接受样本再按实际1/2次Search和Decision Example Token分布汇总。轻量Outcome不重复持有完整Trajectory；当前只返回内存对象，不写训练JSONL |
-| SFT Train只读预检 | 项目Train顺序由官方Train ID按M1固定SHA256规则重建，并逐Split核对Manifest数量与ID哈希；数据文件先核对大小和SHA256。固定Qwen revision、Top-K=3、2K，只加载Tokenizer并打印内存摘要，不写JSONL。前200条接受率71.5%，但26/200因超长被拒绝；需先诊断超长分布再冻结参数 |
+| SFT Train只读预检 | 项目Train顺序由官方Train ID按M1固定SHA256规则重建，并逐Split核对Manifest数量与ID哈希；数据文件先核对大小和SHA256。只加载固定Qwen Tokenizer并打印内存摘要，不写JSONL。前200条K=3/4K接受169条、拒绝31条，最长3,021 Token；当前候选配置需在正式LoRA前通过24GB GPU显存Smoke Test |
 | Agent Prompt | 固定英文System消息声明严格Search/Answer JSON协议；User消息由活动Trajectory确定性生成，只含Question、预算、历史Query和真实可见Evidence；不可引用`doc_id`不进入Prompt，句子显式标记`evidence_id=`并要求完整复制；不暴露Gold标签，终止轨迹不再渲染下一步 |
 | Qwen生成接口 | 固定Qwen2.5-3B-Instruct revision，BF16单设备离线加载；同一模型实例供多步复用，贪心生成且不修补原始输出；返回输入/生成Token计数，物理卡在进程启动时选择，类内只使用逻辑设备 |
 | 多步Agent Runner | 只接受干净初始Trajectory；每步执行Prompt→Generate→M3 Step→Append，Environment终止后不再生成；独立`max_steps`只作为Runner保护性截停并与Environment终止分开记录，Token按每轮完整Prompt与新增输出累计 |
@@ -236,7 +237,7 @@
 | SFT | BF16 LoRA；显存紧张时使用 4-bit QLoRA |
 | RL | 先 Answer-only GRPO，再逐项加入 Evidence 和 Search Cost |
 | 基础 Reward | Answer + Evidence - Search Cost - Invalid Action |
-| 初始上下文 | 2K 起步，稳定后尝试 4K |
+| 上下文长度 | Agent/Baseline开发从2K起步；SFT v1根据固定Train前200条诊断采用4K，超过上限过滤而不截断；正式LoRA前做24GB GPU显存Smoke Test |
 | 初始搜索配置 | Top-K 3～5，Max Search Calls 3～4；最终值由实验决定 |
 | GPU 使用策略 | 运行前检查空闲显存、利用率和已有进程；在可容纳任务并留有安全余量的卡中优先选择空闲显存最大者，接近时选利用率较低者；允许剩余显存充足时共享，但不终止或抢占他人任务；用`CUDA_VISIBLE_DEVICES`记录物理/逻辑映射；GRPO可从Policy/rollout双卡分工起步 |
 | 核心展示 | Accuracy-Cost Curve、Budget Sweep、Reward Ablation、Failure Analysis |
@@ -274,20 +275,21 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**对固定Train前200条做Top-K与长度边界诊断，解释26条超长拒绝来自哪里。**
+**为Canonical SFT轨迹实现严格、原子、可回读的批量JSONL文件层。**
 
-前200条已经证明批量入口和统计口径可用，但当前Token摘要只包含通过2K过滤的Decision Example，不能说明26条超长样本究竟超出多少。下一步保持同一固定样本和Tokenizer，做最小诊断对照：先在更高的诊断上限下观察完整Token分布，再比较必要的Top-K候选。该步骤仍不写JSONL、不训练，目标是用数据决定继续过滤、提高上下文上限还是调整Retriever返回量。
+数据构造、质量规则和SFT v1的Top-K=3/4K候选参数已经由固定200条真实数据验证。下一步只实现文件边界：把已接受的`CanonicalSFTTrajectory`按稳定顺序原子写入JSONL，再从不可信磁盘内容逐行严格恢复，并拒绝空行、损坏JSON、重复轨迹/样本、混合Split和写入中断。该步先用人工小对象测试，不立即生成真实训练文件。
 
 ## 8. 接下来三到五项任务
 
-1. 测量固定200条中超长Decision Example的实际长度，并做最小Top-K对照；
-2. 根据诊断结果冻结SFT v1的Top-K和上下文上限；
-3. 为Canonical SFT轨迹增加批量JSONL文件层；
-4. 只在构造与过滤规则稳定后生成第一批200～500条Smoke Test轨迹；
-5. 对生成文件做严格回读、Split隔离、重复ID和统计一致性验收。
+1. 为Canonical SFT轨迹增加批量JSONL文件层；
+2. 用人工轨迹验收原子写入、严格回读、Split隔离和重复ID边界；
+3. 使用Top-K=3、4K生成第一批固定200条Smoke Test轨迹；
+4. 对真实文件做严格回读、来源哈希和统计一致性验收；
+5. 在正式LoRA配置前用单张24GB RTX 4090验证4K Token显存可行性。
 
 ## 9. 最近一次测试或实验结果
 
+- 固定Train前200条Top-K/长度诊断全部只读完成：2K下K=2/3/4分别接受145/143/125条，构造拒绝50/31/21条，超长拒绝5/26/54条；已接受轨迹中的两次Search分别为74/44/8条，显示K越小越容易因首轮证据不足而被迫二搜，K越大则更容易超长。K=3在4K下169条可构造轨迹全部通过，一次/两次Search为100/69条，407个Decision Example的Token min/mean/P50/P90/max为300/974.1007/945/1,910/3,021。与2K相比，4K恢复1条一次Search和25条两次Search轨迹，避免过滤偏向简单行为；准确4096上限与8192诊断结果一致。所有运行隐藏GPU，前后输出文件数均为53，没有写JSONL或产生训练结果。
 - 固定Train前200条只读预检在服务器CPU环境使用真实`Qwen2Tokenizer`完成：143/200接受，接受率0.715；其中99条一次Search、44条两次Search，严格展开为`99×2+44×3=330`个Decision Example。31条构造拒绝包括23条`no_grounded_second_query`、7条`incomplete_evidence_after_second_query`和1条`multiple_grounded_second_queries`；26条因`example_too_long`质量拒绝。已接受样本Token长度min/mean/P50/P90/max为300/868.8576/881/1616/2017；该分布不包含超长拒绝，不能据此证明2K足够。运行耗时11.19秒、峰值RSS 2,612,548KiB，前后输出文件数均为53，`read_only_preflight=PASS`。未加载模型权重、使用GPU、写JSONL或产生训练效果指标。
 - 固定Train前10条只读预检在服务器CPU环境使用真实`Qwen2Tokenizer`重复得到相同结果：7/10接受（5条一次Search、2条两次Search），2条构造拒绝（`incomplete_evidence_after_second_query`与`no_grounded_second_query`各1条），1条因`example_too_long`质量拒绝；16个已接受Decision Example长度min/mean/P50/P90/max为310/886.5625/875/1584/2017。首尾ID为`5aba5bfc5542994dbf0198f1`和`5abfaf865542990832d3a19e`，预检前后输出文件数均为53。新增4项入口/完整性测试，服务器隐藏GPU全量回归`294/294`通过，`pip check`无损坏依赖。这只是10条工程预检，不代表完整Train接受率、SFT效果或最终参数。
 - 启发式SFT批量汇总新增4项定向测试：混合批次同时覆盖一次Search接受、两次Search接受和无来源构造拒绝，摘要得到2/3接受、1次与2次Search各1条、5个Decision Example；超长样本被单独计为质量拒绝且不污染已接受Token分布；Tokenizer模板协议错误继续抛出；空批次、重复ID和非法Top-K均前置失败。服务器隐藏GPU完整回归`290/290`通过，`pip check`无损坏依赖。本步只使用人工文档和Fake Tokenizer，没有产生真实Train接受率或训练数据。
@@ -524,9 +526,9 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - `tests/test_sft_schema.py`：Canonical SFT合法路径、零搜索、来源/Split、失败轨迹、规范Action、篡改和往返测试。
 - `src/budgetrag/training/sft_examples.py`：从Canonical轨迹派生无未来信息泄漏的逐步Decision Example、推理同源消息和规范Action目标。
 - `tests/test_sft_examples.py`：前缀长度、可见信息边界、目标序列化、来源继承、确定性、零搜索和非法位置测试。
-- `src/budgetrag/training/sft_tokenization.py`：真实Chat Template前缀差分、2K边界、Action+EOS监督和Assistant-only Labels构造。
+- `src/budgetrag/training/sft_tokenization.py`：真实Chat Template前缀差分、可配置长度边界、Action+EOS监督和Assistant-only Labels构造；SFT v1调用上限为4K。
 - `tests/test_sft_tokenization.py`：Loss Mask、EOS后模板Token、超长拒绝、模板漂移、EOS边界和Tokenizer返回类型测试。
-- `src/budgetrag/training/sft_quality.py`：Canonical启发式轨迹的Answer/Evidence、Query来源/重复、真实Token和2K入库质量过滤，以及结构化拒绝结果。
+- `src/budgetrag/training/sft_quality.py`：Canonical启发式轨迹的Answer/Evidence、Query来源/重复、真实Token和可配置长度入库过滤，以及结构化拒绝结果。
 - `tests/test_sft_quality.py`：质量通过、答案/证据不匹配、首Query、无来源/重复Query、超长拒绝和模板错误传播测试。
 - `src/budgetrag/training/sft_batch.py`：顺序组合单条构造与质量过滤，保存轻量逐样本Outcome，并派生接受率、拒绝原因、Search次数和已接受Token分布。
 - `tests/test_sft_batch.py`：一次/两次Search接受、构造/质量拒绝分层、Token统计、模板错误传播和批次输入边界测试。
@@ -795,7 +797,7 @@ python -m pip check
 当前真实Train启发式SFT只读预检命令（不使用GPU、不写训练数据）：
 
 ```bash
-CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --sample-count 200 --top-k 3 --max-length 2048
+CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src python scripts/preflight_heuristic_sft_train.py --sample-count 200 --top-k 3 --max-length 4096
 ```
 
 当前 Debug Retriever 语料构建命令：

@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0～M4已完成，当前准备进入M5的SFT数据设计。**
+🚧 **开发中：M0～M4已完成，当前处于M5的SFT数据构造阶段。**
 
-目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。当前结果仍只用于开发诊断，不是官方Test、FullWiki或最终简历指标；SFT和GRPO尚未开始。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。M5已完成Canonical SFT Schema、Assistant-only Loss Mask、启发式轨迹构造、质量过滤和固定Train前200条只读预检，当前准备实现训练轨迹JSONL；尚未执行LoRA SFT或GRPO，也没有Checkpoint。现有结果仍只用于开发诊断，不是官方Test、FullWiki或最终简历指标。
 
 ## 要解决的问题
 
@@ -74,7 +74,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 已完成 |
 | M4 | Direct / Fixed RAG / Fixed 2-Step / ReAct Baseline | 已完成（Debug阶段验收） |
-| M5 | SFT 数据与 LoRA SFT | 进行中：Schema与首条真实轨迹已验收 |
+| M5 | SFT 数据与 LoRA SFT | 进行中：数据构造链与200条真实预检已验收，尚未训练 |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
 | M8 | Budget Sweep 与显式预算 | 未开始 |
