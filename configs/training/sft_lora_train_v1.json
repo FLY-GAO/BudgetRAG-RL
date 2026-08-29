@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "run_name": "sft_lora_train_v1",
+  "model": {
+    "model_id": "Qwen/Qwen2.5-3B-Instruct",
+    "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "dtype": "bfloat16",
+    "attention_implementation": "sdpa"
+  },
+  "data": {
+    "train_manifest_path": "data/manifests/sft_heuristic_gold_v1_train_first3000_top3_4k.json",
+    "validation_manifest_path": "data/manifests/sft_heuristic_gold_v1_validation_first500_top3_4k.json",
+    "max_length": 4096
+  },
+  "lora": {
+    "rank": 16,
+    "alpha": 32,
+    "dropout": 0.05,
+    "bias": "none",
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "training": {
+    "num_train_epochs": 1.0,
+    "per_device_train_batch_size": 1,
+    "per_device_eval_batch_size": 1,
+    "gradient_accumulation_steps": 8,
+    "learning_rate": 0.0002,
+    "weight_decay": 0.0,
+    "warmup_ratio": 0.03,
+    "lr_scheduler_type": "cosine",
+    "max_grad_norm": 1.0,
+    "logging_steps": 25,
+    "seed": 42,
+    "expected_world_size": 3,
+    "reload_check_example_count": 16
+  },
+  "output_dir": "outputs/training/sft_lora_train_v1"
+}

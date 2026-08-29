@@ -1,0 +1,70 @@
+{
+  "artifact": {
+    "name": "validation_first500_top3_4k",
+    "purpose": "sft_smoke_test",
+    "type": "canonical_sft_trajectory_jsonl"
+  },
+  "construction": {
+    "builder": "heuristic_gold_v1",
+    "generation_git_commit": "f85ce9e8d6779b019c0b774877a821a38312c5ed",
+    "max_length": 4096,
+    "max_search_calls": 2,
+    "model_id": "Qwen/Qwen2.5-3B-Instruct",
+    "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "model_usage": "tokenizer_only",
+    "prompt_version": "react_agent_v1",
+    "top_k": 3
+  },
+  "output": {
+    "decision_example_count": 977,
+    "first_accepted_sample_id": "5a8a09b955429970aeb7022f",
+    "format": "jsonl",
+    "last_accepted_sample_id": "5ac2d653554299218029db81",
+    "path": "data/processed/sft/heuristic_gold_v1/validation_first500_top3_4k.jsonl",
+    "sha256": "49422cd3717a02b00c7a6e886c3121671d1c3cd42e5a2276c3d9d8b3de61f943",
+    "size_bytes": 3682937,
+    "trajectory_count": 411
+  },
+  "schema_version": 1,
+  "selection": {
+    "candidate_count": 500,
+    "first_candidate_sample_id": "5a8a09b955429970aeb7022f",
+    "last_candidate_sample_id": "5ab8a95c55429916710eb0a7",
+    "method": "project_validation_prefix",
+    "project_validation_size": 5000
+  },
+  "sources": {
+    "dataset_revision": "1908d6afbbead072334abe2965f91bd2709910ab",
+    "project_split": "validation",
+    "raw_manifest": "data/manifests/hotpotqa_distractor_1908d6af.json",
+    "raw_manifest_sha256": "00a64d51313e0d5221d823c4b4640f3ad269d536fd58aaf88d1ef3c09894c8cd",
+    "split_manifest": "data/manifests/hotpotqa_distractor_splits_v1.json",
+    "split_manifest_sha256": "eaf4174ca0e10475236f31520a80fe720da8faced333c294b7d961bd41147229"
+  },
+  "statistics": {
+    "acceptance_rate": 0.822,
+    "accepted_count": 411,
+    "accepted_decision_example_count": 977,
+    "accepted_search_call_counts": {
+      "1": 256,
+      "2": 155
+    },
+    "accepted_token_lengths": {
+      "count": 977,
+      "maximum": 3511,
+      "mean": 951.510747185261,
+      "minimum": 296,
+      "p50": 962,
+      "p90": 1813
+    },
+    "build_rejected_count": 89,
+    "build_rejection_counts": {
+      "incomplete_evidence_after_second_query": 13,
+      "multiple_grounded_second_queries": 6,
+      "no_grounded_second_query": 70
+    },
+    "quality_rejected_count": 0,
+    "quality_rejection_counts": {},
+    "sample_count": 500
+  }
+}
