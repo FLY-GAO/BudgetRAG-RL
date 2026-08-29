@@ -47,7 +47,7 @@ BudgetRAG-RL 不是普通的“LLM + 搜索 API”演示，也不以训练最强
 
 单独处罚搜索可能导致模型完全不搜。Supporting Fact Reward 能否促使 Agent 在必要时继续寻找关键证据？
 
-### RQ3：显式预算能否改变搜索策略？
+### RQ3（条件性扩展）：显式预算能否改变搜索策略？
 
 把 Remaining Budget 加入 State 后，同一模型能否在不同预算下调整 Query 和停止行为？
 
@@ -55,7 +55,7 @@ BudgetRAG-RL 不是普通的“LLM + 搜索 API”演示，也不以训练最强
 
 - **H1：** Cost-aware GRPO 相比 ReAct 和 SFT Agent，在相近答案质量下使用更少的 Search Calls；
 - **H2：** `Answer + Evidence - Search Cost` 比 `Answer - Search Cost` 更不容易发生 Under-search；
-- **H3：** 多预算训练的 Budget-conditioned Policy 比仅设置硬上限的策略拥有更好的 Accuracy-Cost Trade-off。
+- **H3（扩展假设）：** 多预算训练的 Budget-conditioned Policy 比仅设置硬上限的策略拥有更好的 Accuracy-Cost Trade-off。H3 只在 B7 核心实验稳定且资源允许时验证，不阻塞第一版完成。
 
 这些是假设而不是结论，必须由真实实验支持或否定。
 
@@ -122,7 +122,7 @@ Question → Search → Observation → Search → Observation → Answer
 
 ### HotpotQA
 
-第一阶段使用 HotpotQA Distractor：它包含多跳问题、标准答案、候选上下文和句子级 Supporting Facts，可以同时验证答案和证据。Distractor 环境用于开发、测试和小规模训练；固定 FullWiki/本地 Wikipedia 环境仅在基础流程稳定后用于正式实验。
+第一版使用 HotpotQA Distractor：它包含多跳问题、标准答案、候选上下文和句子级 Supporting Facts，可以同时验证答案和证据。第一版的训练、held-out 评估和 B0～B7 主实验都允许在这一受控环境中完成，并必须明确其每题只在自带候选文档内检索的边界。固定 FullWiki/本地 Wikipedia 不再是第一版完成条件；只有 B7 稳定后，才考虑将其作为一项可选泛化检查。
 
 ### BM25
 
@@ -130,7 +130,7 @@ Question → Search → Observation → Search → Observation → Answer
 
 稳定 `doc_id` 由版本化规则对原始标题和完整句子列表计算 SHA256 摘要，不能只依赖标题；固定数据中确实存在同标题、不同文本版本。句子 ID 采用 `<doc_id>:sent:<sent_id>`，保证检索结果、Agent Action 和原始句子之间可追溯。初始 Observation 使用 `title + doc_id/sent_id + truncated text`，Top-K 从 3～5、最大搜索次数从 3～4 起步，最终值由 Retriever Recall、上下文长度和显存实测决定。Dense、Hybrid 和 Reranker 均为后续扩展。
 
-Distractor 的每题候选池只有3～10个段落，第一版使用标准库实现可解释的内存BM25：Query和Document共用确定性Unicode Tokenizer，默认 `k1=1.5`、`b=0.75`，使用正值IDF、TF饱和与长度归一化。重复Query Token先去重，防止Agent通过关键词堆砌放大分数；并列分数按稳定 `doc_id` 排序。该实现只服务受控开发环境，FullWiki阶段需要换成Pyserini/Lucene等可扩展索引，不能把小候选池结果外推为全局检索效果。
+Distractor 的每题候选池只有3～10个段落，第一版使用标准库实现可解释的内存BM25：Query和Document共用确定性Unicode Tokenizer，默认 `k1=1.5`、`b=0.75`，使用正值IDF、TF饱和与长度归一化。重复Query Token先去重，防止Agent通过关键词堆砌放大分数；并列分数按稳定 `doc_id` 排序。该实现服务受控的第一版实验，不能把小候选池结果外推为全局检索效果；若未来开展 FullWiki 泛化检查，再换用 Pyserini/Lucene 等可扩展索引。
 
 ### Qwen2.5-3B-Instruct
 
@@ -180,12 +180,12 @@ SFT 数据按以下优先级产生：
 规模按阶段扩展，而不是一次生成全部数据：
 
 ```text
-Smoke Test：200～500 条
+Smoke Test：当前 169 条轨迹，随后按需要扩展到约 500 条
 第一轮：3,000～5,000 条
-正式候选：10,000～20,000 条高质量轨迹
+后续扩展：仅在 Validation 结果和数据质量支持时继续扩大
 ```
 
-这些规模是上限式计划，是否扩大必须由数据质量、训练耗时和前一阶段结果决定。SFT 验收目标是 Validation Action 合法率约 98% 或以上、空 Query/未知动作显著减少、完整 Agent Loop 可运行、证据引用比 Prompt Agent 更稳定。
+第一版不以达到10,000～20,000条为硬目标。是否扩大必须由数据质量、训练耗时和前一阶段 Validation 结果决定，不能为了数据量好看而持续生成。SFT 验收目标是 Validation Action 合法率约 98% 或以上、空 Query/未知动作显著减少、完整 Agent Loop 可运行、证据引用比 Prompt Agent 更稳定。
 
 ### SFT v1监督单元与信息边界
 
@@ -229,9 +229,11 @@ lambda_search ∈ {0, 0.01, 0.03, 0.05, 0.08}
 | B5 | Answer-only GRPO | 只优化答案奖励 |
 | B6 | VeriSearch GRPO | Answer + Evidence Reward |
 | B7 | BudgetRAG-RL | Answer + Evidence - Search Cost |
-| B8 | Budget-conditioned RL | 显式输入剩余预算，扩展实验 |
+| B8 | Budget-conditioned RL | 多预算训练并显式输入剩余预算；条件性扩展 |
 
 所有方法必须共享同一基础模型、语料、Retriever、Top-K、最大搜索次数、上下文限制、评估集、解码设置和随机种子。
+
+第一版的完成线是 B0～B7。B5、B6、B7 的正式对比应尽量从同一个 SFT Checkpoint 出发，分别改变 Reward，避免把额外训练步数误认为 Reward 收益。B8 只在 B7、主表和 Accuracy-Cost Curve 均稳定后开展。
 
 ### Fixed 2-Step RAG v1 协议
 
@@ -258,14 +260,15 @@ Retriever的 `Document Recall@K` 按唯一Gold标题计算Top-K召回的相关�
 ### 核心实验
 
 - **Accuracy-Cost Curve：** 比较相同成本下的答案质量，或相同质量下的检索成本；
-- **Budget Sweep：** 在 `B = 0/1/2/3/4` 下评估 Answer F1、Evidence F1 和平均搜索次数；
-- **Success@Budget：** 最多搜索 B 次时的任务成功率；
-- **Reward Ablation：** 至少比较无 Evidence Reward、无 Search Cost、Answer-only、无 SFT、无 Budget Input；
-- **统计分析：** 固定评估集，保存逐样本预测，关键配置尽量多随机种子，并对核心差异使用 Bootstrap 置信区间。
+- **Search Cost Sweep：** 在验证集上扫描少量 `lambda_search`，观察 Answer F1、Evidence F1 与平均 Search Calls 的变化；
+- **Budget Sweep（B8条件性扩展）：** 在 `B = 0/1/2/3/4` 下评估 Answer F1、Evidence F1 和平均搜索次数；
+- **Success@Budget（B8条件性扩展）：** 最多搜索 B 次时的任务成功率；
+- **Reward Ablation：** 第一版以同一 SFT Checkpoint 出发的 B5 Answer-only、B6 Answer+Evidence、B7 Answer+Evidence-Cost 为核心，并保留 B4 SFT 对照；无 Budget Input 只属于 B8；
+- **统计分析：** 固定评估集并保存逐样本预测；关键配置在算力允许时运行多个随机种子，只有核心差异需要时再补 Bootstrap 置信区间。
 
 ### Failure Analysis
 
-正式分析目标是人工检查约 100 条失败轨迹，分类为 Over-search、Under-search、Premature Stop、Query Drift、Duplicate Search、Retrieval Miss、Evidence Ignored、Wrong Reasoning、Invalid Action 和 Reward Hacking，并比较 ReAct、SFT 与 RL 阶段的行为变化。若样本或时间不足，必须报告实际检查数量。
+第一版正式分析目标是人工检查约20～30条有代表性的失败轨迹，分类为 Over-search、Under-search、Premature Stop、Query Drift、Duplicate Search、Retrieval Miss、Evidence Ignored、Wrong Reasoning、Invalid Action 和 Reward Hacking，并比较 ReAct、SFT 与 RL 阶段的行为变化。应优先覆盖主要失败类型并报告实际检查数量；只有核心结论需要更多证据时再扩大样本。
 
 ## 13. 项目模块与建议仓库结构
 
@@ -312,14 +315,15 @@ budgetrag-rl/
 
 - 版本固定、可评价的 HotpotQA 数据与 BM25 Retriever；
 - Search/Answer Agent Loop、严格 Parser、Trajectory 保存与回放；
-- Direct、Fixed、ReAct、SFT、GRPO Baseline；
-- Answer、Evidence、Search Cost、Invalid Action Reward 及单元测试；
-- Budget Sweep、Accuracy-Cost Curve、Reward Ablation；
-- Failure Analysis、可复现实验脚本、README 和最小 Demo。
+- B0～B7：Direct、Fixed RAG、Fixed 2-Step、ReAct、SFT、Answer-only GRPO、Answer+Evidence GRPO 和 Answer+Evidence-Cost GRPO；
+- Answer、Evidence、Search Cost 与简单 Invalid Action Penalty，以及关键逻辑和高风险边界测试；
+- Search Cost 权重 Sweep、Accuracy-Cost Curve、Reward Ablation；
+- 约20～30条代表性 Failure Analysis、可复现实验脚本、README 和最小 CLI 展示。
 
 ### 后续扩展
 
-- Remaining Budget 显式条件化；
+- B8 Remaining Budget 显式条件化与多预算训练；
+- 固定 FullWiki/本地 Wikipedia 泛化检查；
 - Natural Questions 或其他第二数据集候选（2WikiMultiHopQA、MuSiQue、TriviaQA、PopQA）；
 - Dense/Hybrid Retriever 与 Reranker；
 - Retrieved Token、Duplicate Query 和 Latency Reward；
@@ -327,7 +331,7 @@ budgetrag-rl/
 - Search Value Critic；
 - 其他 RL 算法或更大模型。
 
-扩展不得阻塞核心主线。Search Value Critic 需要反事实“下一次搜索是否有用”标签，不属于第一版必做内容。
+扩展不得阻塞核心主线。B7和第一版正式评估完成后，最多优先选择一项确有验证价值的扩展；Search Value Critic 需要反事实“下一次搜索是否有用”标签，不属于第一版必做内容。
 
 ## 15. 里程碑
 
@@ -341,9 +345,9 @@ budgetrag-rl/
 | M5 | SFT 数据与 LoRA SFT |
 | M6 | Answer-only GRPO 闭环 |
 | M7 | Evidence + Cost-aware GRPO |
-| M8 | Budget Sweep 与显式预算实验 |
-| M9 | 正式对比、消融、统计和失败分析 |
-| M10 | Demo、README、复现说明和简历材料 |
+| M8 | B0～B7 正式对比、Search Cost Sweep、消融与失败分析 |
+| M9 | 最小 CLI、README、复现说明和简历材料；第一版完成 |
+| M10 | B8 Budget-conditioned RL 或 FullWiki 泛化检查；条件性扩展 |
 
 ### 执行原则与 Go/No-Go 门槛
 
@@ -356,7 +360,8 @@ budgetrag-rl/
 - Agent Loop 不稳定，不生成大规模 SFT 数据；
 - SFT 格式和行为不稳定，不开始 GRPO；
 - Answer-only GRPO 不稳定，不增加复合 Reward；
-- 主实验未完成，不开发 Search Critic 等扩展。
+- B7、正式评估和第一版交付未完成，不开发 FullWiki、第二数据集、Dense/Hybrid Retrieval、Search Critic、更大模型或复杂前端；
+- 测试覆盖关键逻辑和高风险边界即可，不以测试数量为目标；普通小步骤不单独生成报告，每个阶段形成一份可复核汇总。
 
 ### 学习优先的协作与实现方式
 
@@ -390,13 +395,13 @@ budgetrag-rl/
 | M5 | 生成、过滤和统计 SFT 数据；BF16 LoRA/必要时 QLoRA；记录 Train/Validation Loss 并保存最佳 Adapter | Action 合法率约 98% 或以上；完整 Agent Loop 稳定；相较 ReAct 的格式和引用明显更可靠 |
 | M6 | 先用 1.5B 或小规模 3B 将 Agent Environment 接入 GRPO；Group Size 4、200～500 Prompts 起步；只用 Answer EM/F1；保存 rollout 与 Reward | 无死循环和持续 NaN/OOM；Reward 与人工检查一致；参数确实更新；策略或 Reward 分布有可观察变化 |
 | M7 | 依次运行 Answer、Answer+Evidence、Answer+Evidence-Cost；扫描 `lambda_search`；记录 Reward 分解并检查 hacking | 每个 Reward 分项有单元测试；Cost 改变搜索分布；没有全不搜/无限搜塌缩；可与 SFT/Answer-only 公平比较 |
-| M8 | 在 `B=0/1/2/3/4` 评估；比较硬预算、仅推理输入 Budget、训练与推理均输入 Budget；保存代表轨迹 | 所有方法使用同一评估集且无预算违规；能解释低预算下 Query 与停止行为的变化 |
-| M9 | 完成主表、至少三组消融、逐样本预测、多随机种子（算力允许时）、Bootstrap 置信区间和约 100 条失败分析 | 不只报告最优 Run；关键结论可由结果文件和轨迹复核 |
-| M10 | 最小 CLI/静态 HTML Demo；补齐安装、数据、训练、评估、结果、局限性和复现说明；整理三条简历 Bullet | Demo 展示预算、Query、Evidence、剩余预算、答案、Reward 分解及方法对比；简历数字全部可追溯 |
+| M8 | 在同一 held-out 集上完成B0～B7主表、逐样本预测、`lambda_search` Sweep、Accuracy-Cost Curve、Reward消融和约20～30条代表性失败分析；关键配置在算力允许时运行多个随机种子 | 不只报告最优Run；Answer/Evidence/Cost结论均能由配置、结果和轨迹复核；200条Debug结果不作为最终数字 |
+| M9 | 提供最小CLI；补齐安装、数据、训练、评估、结果、局限性和复现说明；整理三条简历Bullet | 一条命令可展示预算、Query、Evidence、答案和Reward分解；简历数字全部可追溯；第一版至此完成 |
+| M10 | 在B7结论稳定且时间、算力允许时，从B8多预算训练或FullWiki泛化检查中优先选择一项 | 扩展有独立问题和对照，不改变或掩盖第一版结论；未开展时明确标记为Future Work |
 
 ### 参考时间表
 
-原计划估计全职 10～12 周、业余 14～20 周。十二周参考顺序为：环境与数据、指标与 BM25、Agent、无训练 Baseline、SFT 数据、SFT、Answer-only GRPO、Evidence Reward、Search Cost Sweep、Budget 实验、消融/失败分析、Demo/README。它是顺序参考而非硬截止；阶段验收失败时应顺延，不能通过跳过测试或 Baseline 追赶时间。
+原计划估计全职10～12周、业余14～20周。当前剩余主线按以下顺序推进：动态Padding与LoRA Smoke Test、正式SFT、Answer-only GRPO、Evidence GRPO、Cost-aware GRPO、统一评估与失败分析、CLI/README。B8或FullWiki不进入第一版排期。时间表只作顺序参考；阶段验收失败时应顺延，不能通过跳过测试或Baseline追赶时间。
 
 ### 风险与降级顺序
 
@@ -407,11 +412,11 @@ budgetrag-rl/
 | Agent 全部不搜 | 降低 Search Cost → 提高 Evidence Reward → 检查 SFT 搜索行为 → 排查参数知识猜答案 |
 | Agent 过度搜索 | 提高 Search Cost → 强制最大预算 → 检查 Evidence Reward 是否只鼓励 Recall → 再考虑 Duplicate Penalty |
 | Retriever 成为瓶颈 | 先报告 Retrieval Upper Bound → 分离 Retrieval Miss/Reasoning Failure → 主实验后再加 Dense/Hybrid |
-| 范围失控 | 冻结 Search Critic、第二数据集、第二种 RL 算法、Dense Retrieval 和复杂前端 |
+| 范围失控 | 在B7和第一版交付前冻结FullWiki、B8、Search Critic、第二数据集、第二种RL算法、Dense/Hybrid Retrieval、更大模型和复杂前端 |
 
 ## 16. 最终交付物与成功标准
 
-最终交付物包括：完整仓库、数据与索引 Manifest、SFT/GRPO 配置、真实 Adapter/Checkpoint、Baseline 主表、Accuracy-Cost Curve、Budget Sweep、Reward Ablation、失败轨迹、最小 Demo、README 和复现说明。
+第一版最终交付物包括：完整仓库、数据与索引 Manifest、SFT/GRPO 配置、真实 Adapter/Checkpoint、B0～B7主表、Accuracy-Cost Curve、Search Cost Sweep、Reward Ablation、代表性失败轨迹、最小CLI、README和复现说明。B8多预算实验和FullWiki泛化结果只有实际完成后才加入交付物。
 
 项目完成必须同时满足：
 
@@ -420,7 +425,7 @@ budgetrag-rl/
 3. Direct、Fixed、ReAct、SFT、GRPO 至少五类方法有公平对比；
 4. SFT 和 GRPO 均产生经过评估的真实 Checkpoint；
 5. Answer、Evidence、Cost 与 Agent 行为可以分别衡量；
-6. 至少完成三组 Reward/训练消融和代表性失败分析；
+6. 完成 B5/B6/B7 的核心 Reward 消融和代表性失败分析；不要求为凑数量增加无关 Reward 组合；
 7. 能用真实结果证明或否定成本感知策略是否改善 Accuracy-Cost Trade-off；
 8. 简历中的每个数字都能追溯到配置、日志和结果文件。
 9. Retriever 可以通过一条命令构建和查询，训练与评估命令写入 README；
@@ -436,7 +441,7 @@ budgetrag-rl/
 | [Search-R1](https://arxiv.org/abs/2503.09516) / [Code](https://github.com/PeterGriffinJin/Search-R1) | RL 训练推理与多轮搜索交错的 LLM，提供开源训练框架 | 证明 Search + RL 主线可行；本项目不复刻其大规模框架，重点做成本、证据、预算和可复现实验 |
 | [Search Wisely](https://arxiv.org/abs/2505.17281) | 明确定义 Over-search/Under-search，并用不确定性和 β-GRPO 改善搜索决策 | 与本项目问题高度重合，因此不能声称首次提出过搜/少搜或自适应搜索 |
 | [R1-Searcher](https://arxiv.org/abs/2503.05592) / [Code](https://github.com/RUCAIBox/R1-Searcher) | 两阶段结果监督 RL 激活外部搜索能力 | 是 Search Agent RL 的重要对照；本项目采用 SFT 冷启动和独立证据/成本评价 |
-| [OTC-PO](https://arxiv.org/abs/2504.14870) | 联合正确性与工具调用次数，优化工具使用效率 | 已直接覆盖“少调用工具且答对”的方向；本项目聚焦可验证检索、Supporting Facts 和 Budget Sweep |
+| [OTC-PO](https://arxiv.org/abs/2504.14870) | 联合正确性与工具调用次数，优化工具使用效率 | 已直接覆盖“少调用工具且答对”的方向；本项目聚焦可验证检索、Supporting Facts 和 Search Cost Sweep |
 | [IKEA](https://arxiv.org/abs/2505.07596) | 根据内部知识边界决定是否调用外部搜索 | 已覆盖搜索时机和减少冗余检索；本项目使用更简单、可复现的成本与证据奖励作为主线 |
 | [StepSearch](https://arxiv.org/abs/2505.15107) / [Code](https://github.com/Zillwang/StepSearch) | 信息增益、冗余处罚和逐步过程监督 | 说明逐步 Reward 已被研究；本项目第一版坚持结果奖励，过程奖励只作为后续扩展 |
 

@@ -1,6 +1,6 @@
 # BudgetRAG-RL 项目进度
 
-> **最后更新时间：** 2026-08-29（Asia/Shanghai）
+> **最后更新时间：** 2026-08-30（Asia/Shanghai）
 > **当前里程碑：** M5 SFT Smoke数据已流式展开为真实Token训练样本；准备实现动态Padding Collator
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
@@ -16,7 +16,8 @@
 - 主模型确定为 `Qwen/Qwen2.5-3B-Instruct`；
 - 明确单张 24GB RTX 4090 足以完成 Qwen2.5-3B 基础推理，3B LoRA/QLoRA 核心版本可按任务使用一张或多张空闲 GPU；
 - 更新服务器 GPU 授权：不设最多两张或必须完全空闲的限制；每次检查实时状态后，在能容纳任务并保留安全余量的卡中优先选择空闲显存最大的物理GPU，空闲显存接近时再选利用率较低者；允许在剩余显存充足时与已有任务共享显卡，但不得终止、抢占或干预他人进程；
-- 明确 Baseline、Reward、Budget Sweep、Ablation 和 Failure Analysis 的实验框架；
+- 明确 Baseline、Reward、Search Cost Sweep、Ablation 和 Failure Analysis 的第一版实验框架；Budget Sweep归入B8条件性扩展；
+- 冻结第一版范围：B0～B7及统一held-out评估是完成主线，B8多预算训练和FullWiki泛化检查改为条件性扩展；B7完成前不增加第二数据集、Dense/Hybrid Retriever、Reranker、Search Critic、第二种RL算法、更大模型或复杂前端。SFT先扩展至3,000～5,000条候选并由Validation结果决定是否继续扩大，失败分析目标收缩为约20～30条代表轨迹。
 - 核对 Search-R1、Search Wisely、R1-Searcher、OTC-PO、IKEA、StepSearch 等相关工作，项目定位调整为复现与扩展；
 - 创建项目级说明、进度交接和公开 README 文档；
 - 完成新旧八份文档的交叉审计，补回执行门槛、SFT 数据策略、里程碑验收和风险降级等信息；随后按用户确认删除四份早期设计文档；
@@ -170,19 +171,21 @@
 ## 3. 尚未完成事项
 
 - 当前Debug结果不能直接作为官方Test或最终简历指标；
-- 完整SFT数据扩展、LoRA SFT、GRPO、Reward Sweep；当前只有固定Train前200条候选产生的Smoke Test数据；
-- Budget 实验、消融、失败分析、Demo 和最终简历结果。
+- 完整SFT数据扩展与LoRA SFT；当前只有固定Train前200条候选产生的Smoke Test数据；
+- B5 Answer-only、B6 Answer+Evidence和B7 Answer+Evidence-Cost GRPO；
+- B0～B7统一held-out评估、Search Cost Sweep、Accuracy-Cost Curve、Reward消融、约20～30条失败分析、最小CLI和最终简历结果；
+- B8多预算训练或FullWiki泛化检查只在第一版完成后按价值选择，不属于当前未完成主线。
 
 ## 4. 已确定的技术决策
 
 | 项目 | 当前决定 |
 | --- | --- |
-| 数据集 | 第一阶段 HotpotQA Distractor；FullWiki 仅在基础流程稳定后 |
+| 数据集 | 第一版使用 HotpotQA Distractor 完成训练和held-out评估；必须明确每题候选池边界；FullWiki仅为B7稳定后的可选泛化检查 |
 | Retriever | 第一版 BM25；Dense/Hybrid 后置 |
 | 检索粒度 | Distractor 第一版按 Context 段落检索，Observation 保留编号句子，Agent 按句子引用 Evidence |
 | Distractor 检索范围 | 每道题自带的3～10个 Context 组成独立候选池；这是开发环境，不等同于 FullWiki 全局检索 |
 | BM25 Tokenizer | Query 与 Document 共用 Unicode 字母/数字提取和 `casefold()`；标点/连字符作为边界，第一版不做停用词、词干或语义扩展 |
-| Distractor BM25 | 纯Python单题内存索引，默认 `k1=1.5`、`b=0.75`；正值IDF、TF饱和、长度归一化、Query Token去重、并列按 `doc_id` 排序；FullWiki时换可扩展实现 |
+| Distractor BM25 | 纯Python单题内存索引，默认 `k1=1.5`、`b=0.75`；正值IDF、TF饱和、长度归一化、Query Token去重、并列按 `doc_id` 排序；若开展FullWiki扩展再换可扩展实现 |
 | Retriever指标 | Document Recall@K按唯一Gold标题；Evidence Coverage@K按精确Gold `(title, sent_id)`；同时记录是否覆盖全部Gold，重复项不重复计数 |
 | M3初始Top-K | 暂定3：Gold标题定向Query Top-3成功率0.97，优先控制Observation Token；Top-K=5作为更高召回对照，最终值由Agent/Baseline实测决定 |
 | 稳定 ID | `doc_id` 使用版本化的标题+原始句子 SHA256 摘要前20位；`evidence_id=<doc_id>:sent:<sent_id>`；固定期望值测试保护兼容性 |
@@ -246,12 +249,13 @@
 | ReAct实验输出 | 最后一条动态Rollout结束后才接Gold；预测、三层逐样本指标和Summary先写同父目录隐藏临时目录，预测严格回读且全部成功后才发布最终目录；已有目标不覆盖，故障不留下伪完整实验 |
 | Fixed RAG结果JSONL | 一行一条不含Gold的完整检索/预测结果；严格重建嵌套Observation并核对Question/Query、rank、Evidence ID、答案和Token，文件内ID唯一且配置一致；同目录临时写入并原子替换，损坏行报告准确位置 |
 | SFT | BF16 LoRA；显存紧张时使用 4-bit QLoRA |
-| RL | 先 Answer-only GRPO，再逐项加入 Evidence 和 Search Cost |
+| 第一版完成线 | B0～B7：Direct、Fixed RAG、Fixed 2-Step、ReAct、SFT、Answer-only、Answer+Evidence、Answer+Evidence-Cost；随后完成统一held-out评估与第一版交付 |
+| RL | B5先用Answer-only验证闭环；B6和B7尽量从同一个SFT Checkpoint分别训练，依次比较Answer、Evidence与Search Cost；B8为条件性扩展 |
 | 基础 Reward | Answer + Evidence - Search Cost - Invalid Action |
 | 上下文长度 | Agent/Baseline开发从2K起步；SFT v1根据固定Train前200条诊断采用4K，超过上限过滤而不截断；正式LoRA前做24GB GPU显存Smoke Test |
 | 初始搜索配置 | Top-K 3～5，Max Search Calls 3～4；最终值由实验决定 |
 | GPU 使用策略 | 运行前检查空闲显存、利用率和已有进程；在可容纳任务并留有安全余量的卡中优先选择空闲显存最大者，接近时选利用率较低者；允许剩余显存充足时共享，但不终止或抢占他人任务；用`CUDA_VISIBLE_DEVICES`记录物理/逻辑映射；GRPO可从Policy/rollout双卡分工起步 |
-| 核心展示 | Accuracy-Cost Curve、Budget Sweep、Reward Ablation、Failure Analysis |
+| 核心展示 | B0～B7主表、Search Cost Sweep、Accuracy-Cost Curve、Reward Ablation、约20～30条代表性Failure Analysis；B8 Budget Sweep为可选扩展 |
 | 项目定位 | 研究型工程复现与扩展，不声称首次提出成本感知搜索 |
 | 协作方式 | 学习与交付并重；核心或高学习价值任务让用户参与编写，机械或低学习价值任务由 Codex 直接完成，完成后统一讲解和测试 |
 | 代码注释 | 项目自写代码默认使用中文注释/Docstring；不做无意义逐行翻译，但关键函数、数据结构、流程、设计原因和易错边界应尽量讲清，便于后续快速复习；逻辑修改时同步维护注释 |
@@ -853,6 +857,6 @@ SFT训练和GRPO命令尚未创建，不能提前填写伪命令；上面的SFT�
 
 - 是否为服务器配置 GitHub SSH 凭据，还是继续使用本地 push 加 Git bundle 的同步方式；
 - 后续数据集仓库能否复用 `hf-mirror.com`，或是否需要单独下载链接与本地上传；
-- FullWiki 语料与索引的数据盘位置和容量；
+- 若第一版完成后选择FullWiki泛化检查，再确认语料、索引的数据盘位置和容量；
 - 实验跟踪最终使用 W&B、MLflow 还是本地 JSONL；
 - TRL 多轮 Agent rollout 采用 `environment_factory` 还是自定义 `rollout_func`，需在 M3/M6 Smoke Test 后决定。

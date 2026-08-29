@@ -16,10 +16,12 @@
 - 阶段性工作完成后更新 `PROGRESS.md`；不要把计划、推测或未运行内容写成已完成。
 - Retriever 不可靠时不开发正式 Agent；Agent Loop 未稳定时不生成大规模 SFT 数据或开始正式训练。
 - SFT 的动作格式和行为未稳定前不开始 GRPO；Answer-only GRPO 未稳定前不增加 Evidence、Cost 等复合 Reward。
-- 核心 Baseline 和主实验未完成前，不开发 Search Critic、第二数据集、Dense Retrieval 或复杂前端。
+- 第一版完成线固定为 B0～B7：Direct、Fixed RAG、Fixed 2-Step、ReAct、SFT、Answer-only GRPO、Answer+Evidence GRPO 和 Answer+Evidence-Cost GRPO，再完成统一 held-out 评估、Accuracy-Cost Curve、Reward Ablation 与失败分析。B8 Budget-conditioned RL 是条件性扩展，不阻塞第一版完成。
+- B7 和正式评估未完成前，不开发 FullWiki、第二数据集、Dense/Hybrid Retrieval、Reranker、Search Critic、第二种 RL 算法、更大模型或复杂前端；核心完成后也只选择确有验证价值的一项扩展。
 - 运行实验时保存配置、随机种子、日志、逐样本结果和对应 Git Commit，保证结果可追溯。
 - 不编造实验结果、指标、Checkpoint、显存占用或简历数字；所有最终数字必须能追溯到配置、日志和结果文件。
 - 不随意增加数据集、Retriever、RL 算法、Critic 或复杂前端；扩展不得阻塞核心主线。
+- 测试以关键逻辑、训练正确性和高风险边界为准，不追求测试数量；普通小步骤不单独生成报告，每个阶段汇总一次即可。
 
 ## 服务器 GPU 使用规则
 

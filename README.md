@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0～M4已完成，当前处于M5的SFT数据构造阶段。**
+🚧 **开发中：M0～M4已完成，当前处于M5的SFT训练输入准备阶段。**
 
-目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。M5已完成Canonical SFT Schema、Assistant-only Loss Mask、启发式轨迹构造、质量过滤和固定Train前200条只读预检，当前准备实现训练轨迹JSONL；尚未执行LoRA SFT或GRPO，也没有Checkpoint。现有结果仍只用于开发诊断，不是官方Test、FullWiki或最终简历指标。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。M5已完成Canonical SFT Schema、Assistant-only Loss Mask、启发式轨迹构造、质量过滤、首个169条真实Smoke轨迹JSONL及Manifest，并已流式展开为407个真实Token训练样本；当前准备实现动态Padding Collator。尚未执行LoRA SFT或GRPO，也没有Checkpoint。现有结果仍只用于开发诊断，不是held-out正式结果或最终简历指标。
 
 ## 要解决的问题
 
@@ -28,8 +28,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 - 将 Agent 动作简化为严格 JSON 格式的 `Search` 和 `Answer`；
 - 使用 Qwen2.5-3B-Instruct 作为主模型；
 - 先用 LoRA SFT 学习工具格式和基础搜索行为；
-- 再用 GRPO 逐步加入 Answer、Evidence、Search Cost 和 Invalid Action Reward；
-- 通过 Baseline、Accuracy-Cost Curve、Budget Sweep、Ablation 和 Failure Analysis 评价策略。
+- 再用 GRPO 按 B5～B7 依次验证 Answer、Answer+Evidence 和 Answer+Evidence-Search Cost；
+- 通过统一 Baseline、Search Cost Sweep、Accuracy-Cost Curve、Reward Ablation 和 Failure Analysis 评价策略；
+- B8 多预算训练与 FullWiki 泛化检查只作为核心结果稳定后的条件性扩展。
 
 ## 系统流程
 
@@ -54,7 +55,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - Hugging Face Transformers、Datasets、PEFT、TRL；
 - Qwen2.5-3B-Instruct；
 - LoRA/QLoRA、GRPO；
-- HotpotQA、当前纯Python BM25（FullWiki阶段再评估Pyserini）；
+- HotpotQA、当前纯Python BM25（若开展FullWiki扩展，再评估Pyserini）；
 - Python `unittest`；
 - Git、Linux、CUDA；
 - W&B、MLflow 或本地结构化日志，待环境阶段确认。
@@ -67,6 +68,8 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 
 ## 路线图
 
+第一版完成线固定为B0～B7：从Direct、Fixed和ReAct基线推进到SFT、Answer-only GRPO、Answer+Evidence GRPO和最终的Answer+Evidence-Cost GRPO。B8不是第一版完成条件。
+
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 服务器、Git、Python/GPU 环境与仓库骨架 | 已完成 |
@@ -74,12 +77,12 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 已完成 |
 | M4 | Direct / Fixed RAG / Fixed 2-Step / ReAct Baseline | 已完成（Debug阶段验收） |
-| M5 | SFT 数据与 LoRA SFT | 进行中：数据构造链与200条真实预检已验收，尚未训练 |
+| M5 | SFT 数据、动态Padding与 LoRA SFT | 进行中：169条Smoke轨迹已产生407个Token样本，尚未训练 |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
-| M8 | Budget Sweep 与显式预算 | 未开始 |
-| M9 | 正式实验、消融与失败分析 | 未开始 |
-| M10 | Demo、复现文档与简历材料 | 未开始 |
+| M8 | B0～B7正式对比、Search Cost Sweep、消融与失败分析 | 未开始 |
+| M9 | 最小CLI、复现文档与简历材料 | 未开始；第一版完成线 |
+| M10 | B8多预算训练或FullWiki泛化检查 | 条件性扩展 |
 
 ## 文档导航
 
@@ -103,7 +106,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | Fixed 2-Step | 0.635000 | 0.708683 | 400 | 430,124 |
 | ReAct | 0.285000 | 0.404673 | 518 | 1,501,050 |
 
-当前Prompt/ReAct比固定检索更贵且准确率更低，暴露了停止、Query改写和证据使用问题，也构成M5进行LoRA SFT的直接动机。正式Internal Validation、项目Test、FullWiki、SFT和GRPO结果均尚未产生；这些Debug数字不能作为最终性能或简历数字。
+当前Prompt/ReAct比固定检索更贵且准确率更低，暴露了停止、Query改写和证据使用问题，也构成M5进行LoRA SFT的直接动机。正式Internal Validation、项目Test、SFT和GRPO结果均尚未产生；FullWiki目前仅为条件性扩展。这些Debug数字不能作为最终性能或简历数字。
 
 ## 项目定位
 
