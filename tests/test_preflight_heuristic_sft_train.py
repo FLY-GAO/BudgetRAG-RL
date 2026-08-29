@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -199,6 +200,102 @@ class HeuristicSFTTrainPreflightTest(unittest.TestCase):
                 tokenizer_factory=lambda *args, **kwargs: calls.append(args),
             )
         self.assertEqual(calls, [])
+
+    def test_builds_and_strictly_reloads_canonical_train_jsonl(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            train_ids, _, _ = self._build_project(root)
+            output_directory = root / "data/processed/sft"
+            output_directory.mkdir(parents=True)
+
+            payload = preflight_module.build_train_dataset(
+                project_root=root,
+                output_path=Path("data/processed/sft/train.jsonl"),
+                sample_count=2,
+                top_k=1,
+                tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+            )
+            output_path = root / str(payload["output_path"])
+            restored = tuple(
+                preflight_module.iter_sft_trajectories_jsonl(
+                    output_path,
+                    expected_split=preflight_module.SFTSplit.TRAIN,
+                )
+            )
+
+            self.assertTrue(payload["output_written"])
+            self.assertEqual(payload["trajectory_count"], 2)
+            self.assertEqual(payload["statistics"]["accepted_count"], 2)  # type: ignore[index]
+            self.assertEqual(
+                [item.source.sample_id for item in restored],
+                train_ids,
+            )
+            self.assertEqual(
+                payload["output_sha256"],
+                hashlib.sha256(output_path.read_bytes()).hexdigest(),
+            )
+            self.assertEqual(list(output_directory.iterdir()), [output_path])
+
+    def test_existing_output_fails_before_data_or_tokenizer_work(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            output_path = root / "data/processed/sft/train.jsonl"
+            output_path.parent.mkdir(parents=True)
+            output_path.write_text("old complete content\n", encoding="utf-8")
+            calls: list[object] = []
+
+            with self.assertRaisesRegex(FileExistsError, "refusing to overwrite"):
+                preflight_module.build_train_dataset(
+                    project_root=root,
+                    output_path=Path("data/processed/sft/train.jsonl"),
+                    tokenizer_factory=lambda *args, **kwargs: calls.append(args),
+                )
+
+            self.assertEqual(calls, [])
+            self.assertEqual(
+                output_path.read_text(encoding="utf-8"),
+                "old complete content\n",
+            )
+
+    def test_output_must_stay_inside_processed_data_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            calls: list[object] = []
+
+            with self.assertRaisesRegex(ValueError, "inside data/processed"):
+                preflight_module.build_train_dataset(
+                    project_root=root,
+                    output_path=Path("outputs/train.jsonl"),
+                    tokenizer_factory=lambda *args, **kwargs: calls.append(args),
+                )
+
+            self.assertEqual(calls, [])
+            self.assertFalse((root / "outputs/train.jsonl").exists())
+
+    def test_failed_staging_verification_publishes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            self._build_project(root)
+            output_directory = root / "data/processed/sft"
+            output_directory.mkdir(parents=True)
+            output_path = output_directory / "train.jsonl"
+
+            with patch.object(
+                preflight_module,
+                "iter_sft_trajectories_jsonl",
+                return_value=iter(()),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "does not match"):
+                    preflight_module.build_train_dataset(
+                        project_root=root,
+                        output_path=Path("data/processed/sft/train.jsonl"),
+                        sample_count=2,
+                        top_k=1,
+                        tokenizer_factory=lambda *args, **kwargs: FakeChatTemplateTokenizer(),
+                    )
+
+            self.assertFalse(output_path.exists())
+            self.assertEqual(list(output_directory.iterdir()), [])
 
 
 if __name__ == "__main__":

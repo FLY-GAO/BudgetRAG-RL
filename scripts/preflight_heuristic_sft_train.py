@@ -1,9 +1,11 @@
-"""在固定HotpotQA Train前缀上只读预检启发式SFT构造与质量过滤。"""
+"""只读预检或显式发布固定HotpotQA Train前缀的启发式SFT轨迹。"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
@@ -22,7 +24,12 @@ from budgetrag.training.sft_batch import (
     HeuristicSFTBatchInput,
     SFT_V1_MAX_LENGTH,
     SFT_V1_TOP_K,
+    build_heuristic_sft_batch,
     summarize_heuristic_sft_batch,
+)
+from budgetrag.training.sft_jsonl import (
+    iter_sft_trajectories_jsonl,
+    write_sft_trajectories_jsonl,
 )
 from budgetrag.training.sft_schema import SFTSource, SFTSplit
 from budgetrag.training.sft_tokenization import ChatTemplateTokenizer
@@ -73,6 +80,43 @@ def _resolve_project_path(project_root: Path, relative_path: object) -> Path:
     except ValueError as error:
         raise ValueError(f"Manifest path escapes project root: {relative_path}") from error
     return candidate
+
+
+def _resolve_output_path(project_root: Path, output_path: str | Path) -> Path:
+    """把JSONL输出限制在``data/processed``并要求父目录已存在。"""
+    if not isinstance(output_path, (str, Path)):
+        raise TypeError("output_path must be a string or Path.")
+    relative = Path(output_path)
+    if relative.is_absolute():
+        raise ValueError("output_path must be relative to project root.")
+    if relative.suffix.lower() != ".jsonl":
+        raise ValueError("output_path must use the .jsonl extension.")
+    destination = (project_root / relative).resolve()
+    processed_root = (project_root / "data/processed").resolve()
+    try:
+        destination.relative_to(processed_root)
+    except ValueError as error:
+        raise ValueError(
+            "output_path must stay inside data/processed: "
+            f"{output_path}"
+        ) from error
+    if not destination.parent.is_dir():
+        raise FileNotFoundError(
+            f"SFT output directory does not exist: {destination.parent}"
+        )
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"refusing to overwrite SFT output: {destination}")
+    return destination
+
+
+def _validate_runtime_parameters(top_k: int, max_length: int) -> None:
+    """在读取数据和加载Tokenizer前拒绝非法运行参数。"""
+    for field_name, value in (
+        ("top_k", top_k),
+        ("max_length", max_length),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{field_name} must be a positive integer.")
 
 
 def _resolve_verified_split_files(
@@ -234,12 +278,7 @@ def run_preflight(
     tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
 ) -> dict[str, object]:
     """加载固定Tokenizer并返回不写磁盘的真实Train批量摘要。"""
-    for field_name, value in (
-        ("top_k", top_k),
-        ("max_length", max_length),
-    ):
-        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            raise ValueError(f"{field_name} must be a positive integer.")
+    _validate_runtime_parameters(top_k, max_length)
     prepared = prepare_preflight_inputs(
         project_root=project_root,
         sample_count=sample_count,
@@ -272,22 +311,129 @@ def run_preflight(
     }
 
 
+def build_train_dataset(
+    *,
+    output_path: str | Path,
+    project_root: Path = PROJECT_ROOT,
+    sample_count: int = 200,
+    top_k: int = SFT_V1_TOP_K,
+    max_length: int = SFT_V1_MAX_LENGTH,
+    tokenizer_factory: Callable[..., ChatTemplateTokenizer] = AutoTokenizer.from_pretrained,
+) -> dict[str, object]:
+    """构造、暂存、回读并无覆盖发布固定Train前缀轨迹。"""
+    project_root = project_root.resolve()
+    destination = _resolve_output_path(project_root, output_path)
+    _validate_runtime_parameters(top_k, max_length)
+    prepared = prepare_preflight_inputs(
+        project_root=project_root,
+        sample_count=sample_count,
+    )
+    tokenizer = tokenizer_factory(
+        DEFAULT_MODEL_ID,
+        revision=DEFAULT_MODEL_REVISION,
+        local_files_only=True,
+    )
+    result = build_heuristic_sft_batch(
+        prepared.inputs,
+        tokenizer=tokenizer,
+        top_k=top_k,
+        max_length=max_length,
+    )
+
+    # 先发布到同目录暂存路径并严格回读；最终目标直到所有验收通过才出现。
+    with tempfile.NamedTemporaryFile(
+        mode="wb",
+        dir=destination.parent,
+        prefix=f".{destination.name}.",
+        suffix=".staging",
+        delete=False,
+    ) as stream:
+        staging_path = Path(stream.name)
+    try:
+        written_count = write_sft_trajectories_jsonl(
+            staging_path,
+            result.trajectories,
+        )
+        restored = tuple(
+            iter_sft_trajectories_jsonl(
+                staging_path,
+                expected_split=SFTSplit.TRAIN,
+            )
+        )
+        accepted_count = result.summary.to_payload()["accepted_count"]
+        if (
+            written_count != len(result.trajectories)
+            or written_count != accepted_count
+            or restored != result.trajectories
+        ):
+            raise RuntimeError(
+                "published SFT staging data does not match the accepted batch result."
+            )
+
+        output_sha256 = _file_sha256(staging_path)
+        # 硬链接创建不会覆盖已有路径，补上初始exists检查后的并发竞争保护。
+        os.link(staging_path, destination)
+    finally:
+        staging_path.unlink(missing_ok=True)
+
+    return {
+        "sample_count": len(prepared.inputs),
+        "project_train_size": prepared.project_train_size,
+        "first_sample_id": prepared.inputs[0].source.sample_id,
+        "last_sample_id": prepared.inputs[-1].source.sample_id,
+        "top_k": top_k,
+        "max_length": max_length,
+        "model_id": DEFAULT_MODEL_ID,
+        "model_revision": DEFAULT_MODEL_REVISION,
+        "prompt_version": REACT_PROMPT_VERSION,
+        "raw_manifest_sha256": prepared.raw_manifest_sha256,
+        "split_manifest_sha256": prepared.split_manifest_sha256,
+        "statistics": result.summary.to_payload(),
+        "trajectory_count": written_count,
+        "output_path": destination.relative_to(project_root).as_posix(),
+        "output_sha256": output_sha256,
+        "output_written": True,
+    }
+
+
 def main() -> None:
-    """解析只读预检参数并打印可复核摘要。"""
+    """默认只读预检；显式指定输出路径时才发布训练轨迹。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sample-count", type=int, default=10)
+    parser.add_argument(
+        "--sample-count",
+        type=int,
+        help="省略时只读预检使用10条，输出模式使用200条",
+    )
     parser.add_argument("--top-k", type=int, default=SFT_V1_TOP_K)
     parser.add_argument("--max-length", type=int, default=SFT_V1_MAX_LENGTH)
-    args = parser.parse_args()
-    if args.sample_count <= 0 or args.top_k <= 0 or args.max_length <= 0:
-        parser.error("--sample-count, --top-k and --max-length must be positive")
-    payload = run_preflight(
-        sample_count=args.sample_count,
-        top_k=args.top_k,
-        max_length=args.max_length,
+    parser.add_argument(
+        "--output-path",
+        type=Path,
+        help="相对仓库根目录的JSONL路径；省略时保持只读预检",
     )
+    args = parser.parse_args()
+    sample_count = args.sample_count
+    if sample_count is None:
+        sample_count = 10 if args.output_path is None else 200
+    if sample_count <= 0 or args.top_k <= 0 or args.max_length <= 0:
+        parser.error("--sample-count, --top-k and --max-length must be positive")
+    if args.output_path is None:
+        payload = run_preflight(
+            sample_count=sample_count,
+            top_k=args.top_k,
+            max_length=args.max_length,
+        )
+        pass_marker = "heuristic_sft_train_preflight=PASS"
+    else:
+        payload = build_train_dataset(
+            output_path=args.output_path,
+            sample_count=sample_count,
+            top_k=args.top_k,
+            max_length=args.max_length,
+        )
+        pass_marker = "heuristic_sft_train_dataset_build=PASS"
     print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
-    print("heuristic_sft_train_preflight=PASS")
+    print(pass_marker)
 
 
 if __name__ == "__main__":
