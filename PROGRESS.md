@@ -17,7 +17,7 @@ M0～M5已完成阶段验收。M5从Train前3,000条候选构造2,483条轨迹/5
 - **500题评价已完成：** SFT三片在物理GPU0/1/3上独立推理并严格合并，ReAct在物理GPU2完成；500个ID无重无漏、与Train无交集，两组逐样本和总体指标从Gold重新计算一致。三个SFT受控失败为1条未知Evidence、2条256 Token截断导致非法JSON；未修补输出。对照中纯Schema合法率都约99.8%，不能声称格式大幅改善，主要提升为预算遵守、答案和引用质量。
 - **产物与运行状态：** 正式Adapter仍位于服务器 `/home/GaoLF/projects/budgetrag-rl/outputs/training/sft_lora_train_v1/adapter/`，哈希未变。两组完整结果位于`outputs/evaluation/m5_validation_v1/sft_first500_merged/`和`react_first500/`；全部评价目录、分片、配置、日志和源码快照已取回本地，同步后49个结果文件哈希核对通过。检查时本项目训练/评价进程均已结束，0/1/3号卡恢复空闲，2号卡只保留其他用户任务。
 - **检查与限制：** 完整回归335/335、`pip check`通过；监督Loss评价与自由生成评价均已完成，但训练峰值显存仍标记缺失。阶段总结见`reports/sft/m5_sft_acceptance_v1.md`，包括完整表格、411/89子组比较、20个复核样本ID、限制与复现方式；M8最终held-out及跨RL阶段失败分析仍未完成。
-- **版本交接：** 2026-08-30用户已明确授权发布当前M5版本，正在提交和推送训练恢复、Adapter推理、500题评价、测试与阶段文档；推送完成后补记发布锚点。服务器仍采用定向文件同步，Git历史未随本地对齐，且含须保留的无关改动，不能假设服务器工作树干净。数据、Adapter和`outputs/`不进入GitHub。
+- **版本交接：** 2026-08-30经用户明确授权，M5验收提交`8b2fda53c66e70a0203a3f8c271654804250f167`已推送至GitHub `main`，并核对远端提交号一致；包含此前两个训练提交及训练恢复、Adapter推理、500题评价、测试与阶段文档。本条记录作为后续文档提交保存；实验执行时的dirty源码仍以归档快照和哈希为准。服务器仍采用定向文件同步，Git历史未随本地对齐，且含须保留的无关改动，不能假设服务器工作树干净。数据、Adapter和`outputs/`未上传GitHub。
 - **下一会话目标：** 完成M6 Answer-only GRPO，从当前正式SFT Adapter初始化，先解释并验收Reward/rollout/组内优势与参数更新，再进行小规模真实训练。不得重复M5训练/finalize/已有评估，不进入M7复合Reward，不用Test选配置，不推送GitHub。
 
 ## 2. 已完成事项
@@ -292,7 +292,7 @@ M0～M5已完成阶段验收。M5从Train前3,000条候选构造2,483条轨迹/5
 
 - 当前工作区：`D:\Codex\BudgetRAG-RL`；
 - 当前交互环境：Windows PowerShell；
-- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；截至本次发布，M4无训练Baseline验收、M5 SFT Schema设计、首条真实轨迹审计和Canonical SFT包装实现均已同步到`origin/main`；
+- GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；2026-08-30已发布完整M5训练与行为验收版本，代码发布锚点为`8b2fda5`，含源码、配置、测试及阶段文档；数据、模型权重和运行输出仍不纳入Git；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
 - 本轮服务器仍采用文件同步，Git HEAD/追踪分支没有跟随本地新增的两个SFT提交；Summary的`source_git_commit`引用本地训练代码快照，不代表服务器当时工作树干净。恢复代码通过`finalizer_code_sha256`与本地实际文件反向核对；服务器无关改动（如`scripts/check_environment.py`）不在本轮定向同步范围内。
 - 服务器 GPU：可见4张NVIDIA GeForce RTX 4090（每张24564 MiB），驱动595.71.05；不设最多两张或必须完全空闲的限制。每次运行前检查空闲显存、利用率和已有进程，在满足任务峰值与安全余量的卡中优先选择空闲显存最大者；允许显存充足时共享使用，但不得终止、抢占或干预他人任务；
