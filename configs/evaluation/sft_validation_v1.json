@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "split": "validation",
+  "selection": "first_n",
+  "sample_count": 500,
+  "seed": 42,
+  "top_k": 3,
+  "max_search_calls": 3,
+  "max_steps": 4,
+  "max_new_tokens": 256,
+  "model_id": "Qwen/Qwen2.5-3B-Instruct",
+  "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+  "prompt_version": "react_agent_v1",
+  "training_output": "outputs/training/sft_lora_train_v1",
+  "output_root": "outputs/evaluation/m5_validation_v1"
+}

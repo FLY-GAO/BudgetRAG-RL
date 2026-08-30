@@ -31,6 +31,7 @@ from budgetrag.training.sft_schema import SFTSplit
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = Path("configs/training/sft_lora_train_v1.json")
+BF16_RELOAD_LOSS_TOLERANCE = 1e-6
 
 
 def _load_json(path: Path) -> dict[str, object]:
@@ -372,17 +373,271 @@ def _fixed_subset_loss(
     count: int,
     device: torch.device,
 ) -> float:
+    """复用训练器的BF16 autocast执行口径，不改变FP32 LoRA权重。
+
+    基础权重是BF16并不代表所有运算都自动采用混合精度；PEFT的LoRA参数
+    保留FP32，Trainer/Accelerate在前向外层进入autocast。独立重载后也必须
+    进入同样的上下文，否则比较的是不同数值执行方式，而非保存是否正确。
+    """
     batches = [
         {name: tensor.to(device) for name, tensor in collator([dataset[index]]).items()}
         for index in range(count)
     ]
-    return evaluate_mean_loss(model, batches)
+    with torch.autocast(device_type=device.type, dtype=torch.bfloat16):
+        return evaluate_mean_loss(model, batches)
+
+
+def _losses_match(reference: float, restored: float) -> bool:
+    """相同执行口径下允许浮点聚合尾差，不用大容差掩盖精度模式错误。"""
+    return abs(reference - restored) <= BF16_RELOAD_LOSS_TOLERANCE
+
+
+def _reload_eval_arguments(spec: SFTTrainSpec, output_dir: Path, local_rank: int) -> TrainingArguments:
+    """复现训练期间的Validation口径，保留FP32 LoRA与跨卡Token分母。
+
+    Trainer在train()内部评估时不会执行bf16_full_eval的全参数强制转换。
+    独立evaluate()若打开该选项反而会改变LoRA权重精度，所以这里显式关闭。
+    average_tokens_across_devices与原训练一致；不能改成单卡样本Loss平均。
+    """
+    return TrainingArguments(
+        output_dir=str(output_dir),
+        bf16=True,
+        bf16_full_eval=False,
+        average_tokens_across_devices=True,
+        per_device_eval_batch_size=int(spec.training["per_device_eval_batch_size"]),
+        prediction_loss_only=True,
+        remove_unused_columns=False,
+        report_to="none",
+        save_strategy="no",
+        disable_tqdm=True,
+        local_rank=local_rank,
+        seed=int(spec.training["seed"]),
+    )
+
+
+class ReloadLossAuditTrainer(Trainer):
+    """记录每卡每个评估Batch的Loss贡献，便于追溯跨卡聚合。"""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        self.loss_rows: list[dict[str, object]] = []
+
+    def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
+        result = super().prediction_step(model, inputs, prediction_loss_only, ignore_keys)
+        loss = result[0]
+        self.loss_rows.append({
+            "local_batch_index": len(self.loss_rows),
+            "supervised_token_count": int((inputs["labels"][..., 1:] != -100).sum().item()),
+            "trainer_loss_contribution": float(loss.item()),
+        })
+        return result
+
+
+def _finalize_existing_staging(
+    *,
+    project_root: Path,
+    spec: SFTTrainSpec,
+    source_commit: str,
+    train_verified: VerifiedDataset,
+    validation_verified: VerifiedDataset,
+    validation_dataset: ModelFeatureDataset,
+    tokenizer: object,
+) -> None:
+    """恢复并审计一次已完成训练但尚未发布的事务目录。"""
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    if world_size != int(spec.training["expected_world_size"]):
+        raise RuntimeError("Finalization must reproduce the training world size.")
+    if not torch.cuda.is_available() or torch.cuda.device_count() != world_size:
+        raise RuntimeError("Expose the configured number of CUDA GPUs for finalization.")
+    if int(spec.training["per_device_eval_batch_size"]) != 1:
+        raise RuntimeError("The v1 per-example audit requires evaluation batch size 1.")
+    torch.cuda.set_device(local_rank)
+    device = torch.device("cuda", local_rank)
+    dist.init_process_group(backend="nccl", device_id=device)
+    output_dir = project_root / spec.output_dir
+    staging_dir = output_dir.parent / f".{output_dir.name}.staging"
+    if output_dir.exists():
+        raise FileExistsError(f"Refusing to overwrite output: {output_dir}")
+    adapter_dir = staging_dir / "adapter"
+    trainer_state_path = staging_dir / "trainer/trainer_state.json"
+    resolved_config_path = staging_dir / "resolved_config.json"
+    for path in (adapter_dir, trainer_state_path, resolved_config_path):
+        if not path.exists():
+            raise FileNotFoundError(f"Incomplete SFT staging artifact: {path}")
+    if _load_json(resolved_config_path) != spec.payload:
+        raise RuntimeError("Staged resolved config does not match current config.")
+    trainer_state = _load_json(trainer_state_path)
+    if trainer_state.get("epoch") != float(spec.training["num_train_epochs"]):
+        raise RuntimeError("Staged training did not finish the declared epoch count.")
+    log_history = trainer_state.get("log_history")
+    if not isinstance(log_history, list):
+        raise TypeError("Staged Trainer state has no log_history list.")
+    eval_rows = [
+        row
+        for row in log_history
+        if isinstance(row, dict) and isinstance(row.get("eval_loss"), (int, float))
+    ]
+    train_rows = [
+        row
+        for row in log_history
+        if isinstance(row, dict) and isinstance(row.get("train_loss"), (int, float))
+    ]
+    if len(eval_rows) < 2 or len(train_rows) != 1:
+        raise RuntimeError("Staged Trainer state lacks complete train/eval metrics.")
+    initial_validation_loss = float(eval_rows[0]["eval_loss"])
+    final_validation_loss = float(eval_rows[-1]["eval_loss"])
+
+    initial_free, total_memory = torch.cuda.mem_get_info(device)
+    torch.cuda.reset_peak_memory_stats(device)
+    base_model = AutoModelForCausalLM.from_pretrained(
+        str(spec.model["model_id"]),
+        revision=str(spec.model["model_revision"]),
+        local_files_only=True,
+        dtype=torch.bfloat16,
+        attn_implementation=str(spec.model["attention_implementation"]),
+    ).to(device)
+    restored_model = PeftModel.from_pretrained(
+        base_model,
+        adapter_dir,
+        is_trainable=False,
+    )
+    collator = SFTDataCollator(pad_token_id=tokenizer.pad_token_id)  # type: ignore[arg-type]
+    evaluator = ReloadLossAuditTrainer(
+        model=restored_model,
+        args=_reload_eval_arguments(spec, staging_dir / "reload_evaluation", local_rank),
+        eval_dataset=validation_dataset,
+        data_collator=collator,
+        processing_class=tokenizer,
+    )
+    restored_metrics = evaluator.evaluate()
+    restored_validation_loss = float(restored_metrics["eval_loss"])
+    gathered_rows: list[object] = [None] * world_size
+    dist.all_gather_object(gathered_rows, evaluator.loss_rows)
+    reload_error = abs(final_validation_loss - restored_validation_loss)
+    if not _losses_match(final_validation_loss, restored_validation_loss):
+        raise RuntimeError(
+            "Reloaded Adapter full Validation loss mismatch: "
+            f"reference={final_validation_loss}, restored={restored_validation_loss}, "
+            f"error={reload_error}, tolerance={BF16_RELOAD_LOSS_TOLERANCE}."
+        )
+    if rank != 0:
+        dist.barrier()
+        dist.destroy_process_group()
+        return
+    # 顺序验证集经Accelerate按卡交错分配；末组为对齐进程补入的样本单独标记，
+    # 不把它冒充成第978条真实Validation样本。
+    audit_rows = []
+    for worker_rank, worker_rows in enumerate(gathered_rows):
+        for row in worker_rows:
+            global_index = int(row["local_batch_index"]) * world_size + worker_rank
+            audit_rows.append({
+                "rank": worker_rank,
+                "global_eval_slot": global_index,
+                "dataset_example_index": global_index % len(validation_dataset),
+                "is_padding_duplicate": global_index >= len(validation_dataset),
+                **row,
+            })
+    audit_rows.sort(key=lambda row: row["global_eval_slot"])
+    with (staging_dir / "validation_reload_losses.jsonl").open("x", encoding="utf-8") as stream:
+        for row in audit_rows:
+            stream.write(json.dumps(row, sort_keys=True, allow_nan=False) + "\n")
+    train_metrics = train_rows[0]
+    summary = {
+        "schema_version": 1,
+        "run_name": spec.payload["run_name"],
+        "purpose": "formal_lora_sft_v1",
+        "source_git_commit": source_commit,
+        "finalizer_code_sha256": _sha256_file(Path(__file__)),
+        "config": {"path": spec.path.as_posix(), "sha256": _sha256_file(spec.path)},
+        "data": {
+            "train": {
+                "manifest_path": train_verified.manifest_path.relative_to(project_root).as_posix(),
+                "manifest_sha256": train_verified.manifest_sha256,
+                "dataset_path": train_verified.dataset_path.relative_to(project_root).as_posix(),
+                "dataset_sha256": train_verified.dataset_sha256,
+                "trajectory_count": train_verified.trajectory_count,
+                "decision_example_count": train_verified.decision_example_count,
+            },
+            "validation": {
+                "manifest_path": validation_verified.manifest_path.relative_to(project_root).as_posix(),
+                "manifest_sha256": validation_verified.manifest_sha256,
+                "dataset_path": validation_verified.dataset_path.relative_to(project_root).as_posix(),
+                "dataset_sha256": validation_verified.dataset_sha256,
+                "trajectory_count": validation_verified.trajectory_count,
+                "decision_example_count": validation_verified.decision_example_count,
+            },
+        },
+        "training": {
+            **spec.training,
+            "world_size": int(spec.training["expected_world_size"]),
+            "global_effective_batch_size": (
+                int(spec.training["expected_world_size"])
+                * int(spec.training["per_device_train_batch_size"])
+                * int(spec.training["gradient_accumulation_steps"])
+            ),
+            "global_step": trainer_state["global_step"],
+            "train_metrics": train_metrics,
+            "log_history": log_history,
+        },
+        "result": {
+            "initial_validation_loss": initial_validation_loss,
+            "final_validation_loss": final_validation_loss,
+            "absolute_validation_loss_reduction": initial_validation_loss - final_validation_loss,
+            "relative_validation_loss_reduction": (
+                initial_validation_loss - final_validation_loss
+            ) / initial_validation_loss,
+            "reloaded_full_validation_loss": restored_validation_loss,
+            "reload_absolute_error": reload_error,
+            "reload_tolerance": BF16_RELOAD_LOSS_TOLERANCE,
+            "adapter_reload_match": True,
+            "evaluation_precision": "bf16_autocast_with_fp32_lora",
+            "evaluation_reduction": "Trainer per-step cross-device supervised-token normalization",
+            "reload_world_size": world_size,
+            "reload_eval_metrics": restored_metrics,
+            "checkpoint_kind": "lora_adapter_only",
+        },
+        "runtime": {
+            "training_physical_gpus": os.environ.get("BUDGETRAG_TRAINING_GPUS", "unavailable"),
+            "finalization_physical_gpu": os.environ.get("CUDA_VISIBLE_DEVICES", "<not-set>"),
+            "gpu_name": torch.cuda.get_device_name(device),
+            "finalization_initial_free_memory_gib": initial_free / 1024**3,
+            "total_memory_gib": total_memory / 1024**3,
+            "finalization_peak_allocated_memory_gib": torch.cuda.max_memory_allocated(device) / 1024**3,
+            "finalization_peak_reserved_memory_gib": torch.cuda.max_memory_reserved(device) / 1024**3,
+            "training_peak_memory_available": False,
+            "training_peak_memory_note": (
+                "Training finished, but its in-memory per-rank peak statistics were not "
+                "published because the original reload check differed in autocast and "
+                "cross-device loss reduction. Training and its Adapter were retained."
+            ),
+        },
+    }
+    _write_json(staging_dir / "summary.json", summary)
+    summary["files"] = _collect_file_metadata(staging_dir)
+    _write_json(staging_dir / "summary.json", summary)
+    os.replace(staging_dir, output_dir)
+    print(f"initial_validation_loss={initial_validation_loss:.8f}")
+    print(f"final_validation_loss={final_validation_loss:.8f}")
+    print(f"reloaded_full_validation_loss={restored_validation_loss:.8f}")
+    print(f"reload_absolute_error={reload_error:.10f}")
+    print(f"summary_path={output_dir / 'summary.json'}")
+    print("sft_lora_training=PASS")
+    print("adapter_reload=PASS")
+    dist.barrier()
+    dist.destroy_process_group()
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
     parser.add_argument("--source-git-commit", default="")
+    parser.add_argument(
+        "--finalize-staging",
+        action="store_true",
+        help="恢复审计已完成训练的staging Adapter并发布，不重复训练。",
+    )
     parser.add_argument(
         "--validate-only",
         action="store_true",
@@ -438,6 +693,17 @@ def main() -> None:
         return
 
     source_commit = _normalize_commit(args.source_git_commit)
+    if args.finalize_staging:
+        _finalize_existing_staging(
+            project_root=project_root,
+            spec=spec,
+            source_commit=source_commit,
+            train_verified=train_verified,
+            validation_verified=validation_verified,
+            validation_dataset=validation_dataset,
+            tokenizer=tokenizer,
+        )
+        return
     expected_world_size = int(spec.training["expected_world_size"])
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     rank = int(os.environ.get("RANK", "0"))
@@ -584,7 +850,7 @@ def main() -> None:
             device,
         )
         reload_error = abs(reference_reload_loss - reloaded_loss)
-        if reload_error > 1e-6:
+        if not _losses_match(reference_reload_loss, reloaded_loss):
             raise RuntimeError(f"Reloaded Adapter loss mismatch: {reload_error}")
         summary = {
             "schema_version": 1,
@@ -643,6 +909,7 @@ def main() -> None:
                 "reference_reload_subset_loss": reference_reload_loss,
                 "reloaded_subset_loss": reloaded_loss,
                 "reload_absolute_error": reload_error,
+                "reload_tolerance": BF16_RELOAD_LOSS_TOLERANCE,
                 "adapter_reload_match": True,
                 "checkpoint_kind": "lora_adapter_only",
             },

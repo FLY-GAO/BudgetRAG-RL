@@ -6,9 +6,9 @@ BudgetRAG-RL 是一个开发中的研究型工程项目：将多步检索建模�
 
 ## 项目状态
 
-🚧 **开发中：M0～M4已完成，当前处于M5的LoRA SFT工程验证阶段。**
+🚧 **开发中：M0～M5已完成阶段验收，下一阶段为M6 Answer-only GRPO。**
 
-目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory，以及Direct LLM、Fixed RAG、Fixed 2-Step和Prompt/ReAct四个无训练Baseline。M2 Retriever和M4四种方法均已从干净Git提交在独立目录完成200条Debug重跑、严格回放与指标重算；M4工程验收通过。M5已完成Canonical SFT Schema、Assistant-only Loss Mask、启发式轨迹构造、质量过滤、首个169条真实Smoke轨迹JSONL及Manifest、流式Token加载和动态Padding。单张24GB RTX 4090上的BF16 LoRA 4K一步更新和固定8项多步过拟合验收均已通过；工程Adapter保存后可无损恢复。尚未扩展正式Train/Internal Validation数据或执行正式SFT，也未开始GRPO。现有结果仍只用于开发诊断，不是held-out正式结果或最终简历指标。
+目前已完成固定版本HotpotQA Distractor数据、确定性四分法、Answer/Evidence指标、按题BM25、严格Search/Answer协议、Environment、Trajectory和四个无训练Baseline。M5完成2,483条Train轨迹、Assistant-only监督与三卡LoRA SFT，Adapter保存及重载通过；随后在固定500条Internal Validation问题上完成自主生成、同配置ReAct对照及20条代表性轨迹分析，环境动作合法率99.76%、正常Answer终止率99.4%。GRPO及最终held-out问答评估尚未开始。
 
 ## 要解决的问题
 
@@ -60,7 +60,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - Git、Linux、CUDA；
 - W&B、MLflow 或本地结构化日志，待环境阶段确认。
 
-服务器可见四张 24GB RTX 4090。项目不设最多两张的固定上限：每次任务运行前检查实时占用，可按需要使用任意空闲卡，四张均空闲时可以全部使用；不会抢占已有任务。多卡不会自动合并显存，正式的 SFT/GRPO 并行策略仍将在对应 Smoke Test 后根据实测锁定。
+服务器可见四张24GB RTX 4090，按实时可用资源选卡，不抢占已有任务。首轮SFT采用三卡DDP数据并行；这不会自动合并显存。GRPO的并行策略仍待对应Smoke Test验证。
 
 ## 学习与实现方式
 
@@ -77,7 +77,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | M2 | BM25 检索环境与Debug诊断 | 已完成（开发环境） |
 | M3 | Agent Loop 与 Trajectory | 已完成 |
 | M4 | Direct / Fixed RAG / Fixed 2-Step / ReAct Baseline | 已完成（Debug阶段验收） |
-| M5 | SFT 数据、动态Padding与 LoRA SFT | 进行中：小规模多步训练及Adapter恢复通过，尚未正式训练/验证 |
+| M5 | SFT 数据、LoRA SFT与生成行为验收 | 已完成（500题Internal Validation阶段验收） |
 | M6 | Answer-only GRPO | 未开始 |
 | M7 | Evidence + Cost-aware GRPO | 未开始 |
 | M8 | B0～B7正式对比、Search Cost Sweep、消融与失败分析 | 未开始 |
@@ -92,6 +92,7 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 - [M4 Baseline总体验收](reports/tables/m4_debug_baseline_acceptance_v1.md)：四种无训练方法的Accuracy-Cost对比与进入SFT的依据。
 - [SFT轨迹Schema v1](reports/sft/sft_trajectory_schema_v1.md)：训练样本、Loss Mask、Gold信息与数据Split边界。
 - [SFT真实样例审计](reports/sft/heuristic_gold_v1_real_sample_audit.md)：一条Train两跳轨迹的信息来源、Environment回放与提前停止验收。
+- [M5 SFT阶段验收](reports/sft/m5_sft_acceptance_v1.md)：训练与恢复、500题同口径对照、失败案例、产物哈希和复现说明。
 
 早期设计文档中的稳定内容已经合并到 `PROJECT.md` 和 `PROGRESS.md`。
 
@@ -106,7 +107,20 @@ Training: Trajectory → Verifier → Composite Reward → GRPO → Policy Updat
 | Fixed 2-Step | 0.635000 | 0.708683 | 400 | 430,124 |
 | ReAct | 0.285000 | 0.404673 | 518 | 1,501,050 |
 
-当前Prompt/ReAct比固定检索更贵且准确率更低，暴露了停止、Query改写和证据使用问题，也构成M5进行LoRA SFT的直接动机。正式Internal Validation、项目Test、SFT和GRPO结果均尚未产生；FullWiki目前仅为条件性扩展。这些Debug数字不能作为最终性能或简历数字。
+当前Prompt/ReAct比固定检索更贵且准确率更低，暴露了停止、Query改写和证据使用问题，也构成M5进行LoRA SFT的直接动机。这些Debug数字不能作为最终性能或简历数字。
+
+首轮LoRA SFT完成1 Epoch、246次更新（3卡DDP、全局有效Batch 24）：Internal Validation监督Loss由**0.370386降至0.030786**，保存Adapter重载后的相同指标误差为0。此Loss仅覆盖启发式过滤后、使用Gold轨迹前缀的977个决策样本，不等于问答准确率。
+
+另外，在**未经Builder筛选的500题Internal Validation**上，使用相同Top-K=3、搜索预算3、贪心256 Token上限进行自由生成比较：
+
+| 方法 | Answer EM | Answer F1 | Evidence F1 | 平均Search Calls | 正常Answer终止率 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ReAct | 0.388000 | 0.479834 | 0.408832 | 2.398 | 85.8% |
+| LoRA SFT | 0.682000 | 0.759558 | 0.741959 | 1.498 | 99.4% |
+
+本验证前缀上搜索次数减少37.53%，输入加生成Token减少44.62%，但生成Token本身增加19.35%。SFT仍保留3条协议失败及其他问答/引用错误。两组JSON格式合法率都约99.8%，主要改善是预算遵守和任务质量。
+
+**这不是最终Test结果，也未验证RL成本奖励。** 当前按题Distractor候选池、验证前缀和dirty源码快照是适用边界；完整数据、配置、源码快照、哈希与局限见[M5验收报告](reports/sft/m5_sft_acceptance_v1.md)。它与上方Debug 200题的样本和配置不同，不能直接拼成同口径排名。项目Test和GRPO结果待后续补充，FullWiki为条件性扩展。
 
 ## 项目定位
 

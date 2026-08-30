@@ -1,15 +1,28 @@
 # BudgetRAG-RL 项目进度
 
 > **最后更新时间：** 2026-08-30（Asia/Shanghai）
-> **当前里程碑：** M5正式SFT数据双Split预检通过；准备发布Train/Internal Validation数据
+> **当前里程碑：** M5已完成训练、恢复及500题自由生成行为验收；下一阶段M6 Answer-only GRPO尚未开始
 > **状态原则：** 本文只记录已经发生且可检查的事实；计划不等于完成。
 
 ## 1. 当前摘要
 
-项目的问题定义、范围、阶段路线和相关工作已完成第一轮整理。M0、M1和M2均已完成：固定200条Debug数据的按题BM25搜索、Recall/Coverage、逐样本排名、Miss样本、延迟和Oracle定向Query诊断均已生成并验证可重复。M2已在干净提交`591d420`使用独立输出目录完成非覆盖式重跑，Top-5 Document Recall/Evidence Coverage仍为0.8775/0.874167，排除耗时后的确定性摘要与早期运行完全一致；该结果仍是Distractor Debug诊断，不是FullWiki或简历最终指标。M3已完成严格Action/Parser、不可变Environment状态转移、统一手工Agent Loop，以及可追溯Trajectory的稳定JSON、严格对象回放和原子JSONL读写。M4四个无训练Baseline已完成干净重跑并通过总体验收。M5已完成Canonical SFT数据、真实Token流式加载、动态Padding、单卡BF16 LoRA 4K一步闭环，以及固定8项/5次更新的真实梯度累积和Adapter保存恢复；正式数据入口现已支持严格分离的Train/Internal Validation，并完成3,000/500条候选只读预检。当前工程Adapter仅证明训练链路可过拟合且可恢复，不是正式Checkpoint；正式SFT JSONL尚未发布，尚未训练或评估泛化，也未开始GRPO。
+M0～M5已完成阶段验收。M5从Train前3,000条候选构造2,483条轨迹/5,903个Decision Example；Internal Validation前500条中411条形成977个Loss评价样本。三卡DDP完成1 Epoch、246次更新，Validation Loss由0.37038609降至0.03078623，正式Adapter全量重载误差0。随后在未经Builder筛选的固定500题上完成自由生成与同配置ReAct对照：SFT环境动作合法率1246/1249=99.7598%，正常Answer终止497/500；Answer F1 0.759558、Evidence F1 0.741959、平均Search 1.498次；ReAct对应为95.8211%、429/500、0.479834、0.408832、2.398次。20条代表性SFT轨迹已复核，3条协议失败均保留。M5门槛通过，M6尚未开始；这些是Internal Validation阶段结果，不是最终Test或RL成本奖励结论。
+
+### M5收尾与M6会话交接（2026-08-30）
+
+用户最新决定：默认一个M阶段一个会话。当前窗口已完成M5，可以新开窗口做M6；不因阶段内的小步骤完成而切换窗口。
+
+- 生成入口`QwenGenerator.from_pretrained(adapter_path=...)`已接入冻结LoRA，保持BF16 autocast/FP32 Adapter；新入口`scripts/evaluate_sft_agent.py`只从官方Train读取内部Validation的ID/Question/Context，全部生成后才读取Gold。权重、来源和输出哈希可核对，dirty源码另存`source_snapshot.zip`。
+- 新增6项关键测试后，完整回归335/335、`pip check`通过。固定10题SFT 27/27动作环境合法、10/10正常回答；ReAct 35/36动作环境合法、9/10正常回答。单卡SFT与三卡独立推理分片合并后全部预测对象完全一致。
+- **500题评价已完成：** SFT三片在物理GPU0/1/3上独立推理并严格合并，ReAct在物理GPU2完成；500个ID无重无漏、与Train无交集，两组逐样本和总体指标从Gold重新计算一致。三个SFT受控失败为1条未知Evidence、2条256 Token截断导致非法JSON；未修补输出。对照中纯Schema合法率都约99.8%，不能声称格式大幅改善，主要提升为预算遵守、答案和引用质量。
+- **产物与运行状态：** 正式Adapter仍位于服务器 `/home/GaoLF/projects/budgetrag-rl/outputs/training/sft_lora_train_v1/adapter/`，哈希未变。两组完整结果位于`outputs/evaluation/m5_validation_v1/sft_first500_merged/`和`react_first500/`；全部评价目录、分片、配置、日志和源码快照已取回本地，同步后49个结果文件哈希核对通过。检查时本项目训练/评价进程均已结束，0/1/3号卡恢复空闲，2号卡只保留其他用户任务。
+- **检查与限制：** 完整回归335/335、`pip check`通过；监督Loss评价与自由生成评价均已完成，但训练峰值显存仍标记缺失。阶段总结见`reports/sft/m5_sft_acceptance_v1.md`，包括完整表格、411/89子组比较、20个复核样本ID、限制与复现方式；M8最终held-out及跨RL阶段失败分析仍未完成。
+- **版本交接：** 2026-08-30用户已明确授权发布当前M5版本，正在提交和推送训练恢复、Adapter推理、500题评价、测试与阶段文档；推送完成后补记发布锚点。服务器仍采用定向文件同步，Git历史未随本地对齐，且含须保留的无关改动，不能假设服务器工作树干净。数据、Adapter和`outputs/`不进入GitHub。
+- **下一会话目标：** 完成M6 Answer-only GRPO，从当前正式SFT Adapter初始化，先解释并验收Reward/rollout/组内优势与参数更新，再进行小规模真实训练。不得重复M5训练/finalize/已有评估，不进入M7复合Reward，不用Test选配置，不推送GitHub。
 
 ## 2. 已完成事项
 
+- M5完成：训练数据、Assistant-only监督、BF16 LoRA、保存/恢复、冻结Adapter推理、500题自由生成同口径对照与20条代表性轨迹分析均通过阶段验收。来源、结果和限制见第9节及阶段报告；未启动M6或新增Reward。
 - 明确项目方向：成本感知的自适应检索 Agent；
 - 明确核心问题：Over-search、Under-search 与 Accuracy-Cost Trade-off；
 - 明确主线：HotpotQA → BM25 → Search/Answer Agent → LoRA SFT → GRPO；
@@ -177,7 +190,7 @@
 ## 3. 尚未完成事项
 
 - 当前Debug结果不能直接作为官方Test或最终简历指标；
-- 完整SFT数据扩展与LoRA SFT；当前只有固定Train前200条候选产生的Smoke Test数据；
+- SFT仍有关系判断、Query漂移、引用不完整及少量协议错误；已如实记录，不要求M5消除所有错误。M6/M7继续优化，M8再做最终统一评估；
 - B5 Answer-only、B6 Answer+Evidence和B7 Answer+Evidence-Cost GRPO；
 - B0～B7统一held-out评估、Search Cost Sweep、Accuracy-Cost Curve、Reward消融、约20～30条失败分析、最小CLI和最终简历结果；
 - B8多预算训练或FullWiki泛化检查只在第一版完成后按价值选择，不属于当前未完成主线。
@@ -281,6 +294,7 @@
 - 当前交互环境：Windows PowerShell；
 - GitHub：`git@github.com:FLY-GAO/BudgetRAG-RL.git`；截至本次发布，M4无训练Baseline验收、M5 SFT Schema设计、首条真实轨迹审计和Canonical SFT包装实现均已同步到`origin/main`；
 - 目标服务器：`node01`，项目路径 `/home/GaoLF/projects/budgetrag-rl`，Ubuntu 22.04.5 LTS；
+- 本轮服务器仍采用文件同步，Git HEAD/追踪分支没有跟随本地新增的两个SFT提交；Summary的`source_git_commit`引用本地训练代码快照，不代表服务器当时工作树干净。恢复代码通过`finalizer_code_sha256`与本地实际文件反向核对；服务器无关改动（如`scripts/check_environment.py`）不在本轮定向同步范围内。
 - 服务器 GPU：可见4张NVIDIA GeForce RTX 4090（每张24564 MiB），驱动595.71.05；不设最多两张或必须完全空闲的限制。每次运行前检查空闲显存、利用率和已有进程，在满足任务峰值与安全余量的卡中优先选择空闲显存最大者；允许显存充足时共享使用，但不得终止、抢占或干预他人任务；
 - 服务器 CPU/内存/磁盘：双路 AMD EPYC 7763，共 256 逻辑 CPU；内存 503 GiB；项目所在文件系统约 5.8 TiB，总可用约 2.0 TiB（检查时）；
 - 服务器 Python/Conda：已创建 `/home/GaoLF/.conda/envs/budgetrag-rl`，其中 Python 3.11.15、pip 26.1.2、`torch 2.11.0+cu128`、`numpy 2.4.6`、`transformers 5.14.1`、`tokenizers 0.22.2`、`safetensors 0.8.0`、`accelerate 1.14.0`、`peft 0.20.0`、`huggingface-hub 1.28.0`、`datasets 5.0.1` 和 `pyarrow 25.0.1`。非登录 Shell 仍可能解析到系统 Python，执行项目命令前必须显式激活环境或使用 `conda run -n budgetrag-rl`；
@@ -299,19 +313,27 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 
 ## 7. 下一项最小任务
 
-**发布并审计第一版正式Train与Internal Validation启发式SFT数据。**
+**新会话开始M6：设计并验收Answer-only GRPO的最小Reward与rollout接口。**
 
-按已通过的3,000/500候选配置，分别无覆盖发布Train和Internal Validation Canonical JSONL，严格回读后生成可追踪Manifest；再审计两个文件的Split无交集、统计、哈希、Canonical序列化及无staging残留。训练数据本体保持Git忽略，只提交Manifest与代码。
+先完整阅读本节、PROJECT的M6门槛及M5阶段报告，再检查现有训练/生成代码。向用户讲清SFT“模仿动作”与GRPO“比较同题多条轨迹奖励”的区别；明确使用已有Answer EM/F1中的哪一种标量、失败轨迹如何计分、Group Size=4时相对优势如何处理零方差。先用可手算例子及少量真实Train问题验收，再接训练更新。不得默认为当前贪心`QwenGenerator`已支持GRPO采样；需要明确实现采样/策略概率等差异。Test保持隔离，Evidence和Cost奖励留给M7。
 
 ## 8. 接下来三到五项任务
 
-1. 生成并审计第一版正式Train/Validation Canonical JSONL及Manifest；
-2. 根据实际Decision Example数量冻结正式LoRA训练配置与评估频率；
-3. 运行小规模端到端正式配置Smoke，再启动LoRA SFT；
-4. 在Internal Validation上评估Action合法率、Loss和完整Agent行为，决定是否扩大数据或调整配置。
+1. 确定Answer-only标量Reward、失败计分和组内相对优势，完成手算测试；
+2. 从正式SFT Adapter构建同题多轨迹采样rollout，保存Action/Observation、概率相关信息及Reward；
+3. 完成最小GRPO优化步骤，验证Loss有限、梯度与参数确实更新、无持续NaN/OOM；
+4. 固定约200～500个Train Prompts进行小规模B5实验，并在Internal Validation比较SFT与B5行为；
+5. M6阶段验收与总结后，再在新会话进入M7 Evidence/Cost复合奖励。
 
 ## 9. 最近一次测试或实验结果
 
+- M5自由生成验收完成：固定Internal Validation前500题，Top-K=3/搜索预算3/最多4动作/贪心256 Token/seed42。SFT相较ReAct的Answer EM为0.682/0.388、F1为0.759558/0.479834、Evidence F1为0.741959/0.408832、环境动作合法率99.7598%/95.8211%、正常Answer497/429、平均搜索1.498/2.398。实际Search749/1199，Total Token1,284,541/2,319,547；Generated Token59,823/50,126（SFT生成更多，不能说全部Token下降）。此为验证前缀阶段结果，不是Test或成本奖励效果。
+- 未筛掉Builder拒绝的89题：SFT在可构造411题和拒绝89题上Answer F1分别为0.816656/0.495880，ReAct为0.520152/0.293649。两边完整500题逐样本指标、汇总和输出哈希复核通过，训练/评价ID交集0。20条SFT定向失败/不足案例已核查；不是随机错误率统计，也不替代M8最终Failure Analysis。
+- 本轮6项新增关键测试后服务器隐藏GPU完整回归335/335、`pip check`通过；10题单卡与三卡分片预测逐条相同。500题四个进程的源码快照SHA256相同：`304879fb7f24fd964a9f81d932799e0a2260dda42fe622391cada1a85d7ab59b`。SFT合并Summary SHA256=`47575a79de287a0debb8802ebafa21086d5b1fefd36295a83a3c683feacc7637`，ReAct Summary SHA256=`c132bc6f697993d135613721cd114df4d59e1cc25285164d71db4e4eb45ff15a`；本地取回49个结果文件哈希通过。运行时源码为dirty且尚未推GitHub，精确快照已归档；后续发布不改变实验当时的来源记录。
+- 首轮正式SFT完成并审计：Train/Validation JSONL分别为2,483/411条轨迹（5,903/977个决策样本），SHA256为`3a7a895ee8e050c0c3a7327c9a8e65dc8ef92c601a71f33299dfe5c806437bd7` / `49422cd3717a02b00c7a6e886c3121671d1c3cd42e5a2276c3d9d8b3de61f943`。训练代码快照`1481fcd7f5610afe1d7d991bbc3dfdc0f7357aca`，3卡DDP（物理0/1/3）、Micro Batch 1、Gradient Accumulation 8、全局有效Batch 24、seed 42、LoRA rank16/alpha32/dropout0.05、学习率2e-4配合3% warmup与cosine。1 Epoch/246更新，Trainer总Train Loss 0.0439759035，训练流程含前后验证耗时931.0468秒。Validation Loss 0.3703860939→0.0307862330，下降91.6881%；此数字是启发式轨迹Gold前缀上的监督Loss变化，不是问答准确率提升。
+- 重载故障已定位并修正，未重跑训练：初版独立检查遗漏BF16 autocast；随后单卡逐样本Loss平均又与Trainer的跨卡监督Token归一化不一致。恢复原三卡Trainer评价方式且保持FP32 LoRA后，全977项重载Loss为0.03078623302280903，与训练日志完全一致，绝对误差0，严格门槛保持1e-6。保存978条跨卡Batch贡献（977条真实样本+1条显式标记的对齐重复），独立重算与文件哈希审计通过；不得将该贡献字段误读为各样本独立平均Loss。
+- 正式产物已从staging发布到`outputs/training/sft_lora_train_v1/`：Adapter权重119,801,528字节，SHA256 `8ec8d8494c89a55a6bff7ff900553e4e22585f4ca85b8f87e17e2cd339e6824f`；10个结果文件哈希通过独立核验，staging不存在，三张任务GPU恢复空闲。训练期各卡峰值显存因初版归档失败未持久化，无法恢复，Summary如实标记缺失；重载评估显存不是训练峰值，不能替代。恢复代码以Summary中的`finalizer_code_sha256`追溯。
+- 训练恢复验收时定向测试6/6、服务器隐藏GPU完整回归329/329、`pip check`通过；覆盖配置边界、样本副本、严格Loss容差、autocast以及重载Trainer评价口径。当时本地有两个未推送训练快照，恢复修复和文档尚待提交；当前发布状态见本文件开头的版本交接。
 - 双Split入口在服务器隐藏GPU条件下通过14/14项定向测试和完整回归323/323，`pip check`无损坏依赖；新增测试确认Internal Validation固定前缀、`SFTSource.split=validation`、Validation JSONL严格回读和Manifest的`project_validation_prefix`来源。真实只读预检中，Train 3,000条接受2,483条、拒绝517条，接受轨迹含1次/2次Search各1,546/937条，共5,903个Decision Example；Token min/mean/P50/P90/max为296/958.0112/966/1,879/4,074。Internal Validation 500条接受411条、拒绝89条，1次/2次Search各256/155条，共977个Decision Example；Token min/mean/P50/P90/max为296/951.5107/962/1,813/3,511。两边质量拒绝均为0；本步未写训练数据、Manifest或报告，未使用GPU。
 - 固定8项真实Decision Example多步LoRA过拟合在物理GPU 0完成：序列长度310～2,826，监督Token 11～97；5次Optimizer更新各累积8个微批次，共40次前向/反向。Mean Train Loss依次为0.53636924、0.24252210、0.06687077、0.03323204、0.02722838；固定子集Eval Loss由0.53636924降至0.01111605。保存约119,801,528字节的`adapter_model.safetensors`后释放模型，再加载基础模型+Adapter得到0.01111605，恢复绝对误差0，输出`lora_overfit_training=PASS`和`adapter_reload=PASS`。峰值allocated/reserved显存12.222/14.896 GiB；5行日志、配置、Summary、Adapter文件哈希和无staging残留独立审计通过，GPU 0运行后恢复空闲。Summary明确记录Git提交`cd712ea`且`dirty=true`，结果不是正式Checkpoint或泛化指标。
 - 梯度累积核心新增3项定向测试：Toy模型用Loss 4/16验证平均Loss 10、平均梯度-6和一次SGD更新到0.6；固定Loss评价会恢复模型原训练模式；空批次和无监督批次严格失败。服务器隐藏GPU定向`3/3`、完整回归`321/321`通过。
@@ -379,7 +401,7 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - 服务器真实前10条无GPU预检通过：固定首尾ID为`5a712aae5542994082a3e610`/`5a74c03055429974ef308c54`，10题各有10篇候选并各返回Top-5，完成10次第一次搜索预览和10个Query Prompt；第一条标题为`Johnny Galecki`、`Rings (2017 film)`、`Sheldon Cooper`、`Young Sheldon`、`Kevin Sussman`。配置SHA256为`226f0ee7ef5efbdc3e8d2ee66b2dfc536c41a5ce479fd904e70efe93c29b8154`，运行声明并实查`gold_loaded=False`、`model_loaded=False`、`output_written=False`，目标输出目录不存在。本轮没有效果指标。
 - Fixed 2-Step Gold后连接新增4项测试：覆盖成功、Query解析失败和空答案均保留在分母，失败样本只按实际Observation评价检索覆盖；3条样本Answer EM/F1均值为1/3，Document Recall/Evidence Coverage均值为5/6，总Search Calls仍为5。另覆盖效果与成本合并Summary无Gold/原始输出/预测文本，以及结果顺序、Gold集合/类型、生成Question和候选语料错接拒绝。首次定向测试暴露新评价类插入旧生成类中间的Python类边界错误，修正后定向8项全部通过（0.005秒），服务器全量208项通过（0.514秒）；本轮未加载模型或GPU，也没有产生真实Baseline指标。
 - Fixed 2-Step无Gold批量核心新增4项测试：覆盖固定顺序、跨题候选池隔离、单Generator复用、成功/Query解析失败/空答案混合批次、实际Search Calls与分阶段Token求和、稳定零值错误类别、Summary不含原始输出/预测文本，以及空输入/重复ID/非法类型/重复文档拒绝。服务器定向4项全部通过（0.003秒），全量204项`unittest`通过（0.524秒）；本轮未加载真实模型、使用GPU、读取Gold或产生效果指标。
-- 尚未运行正式 RAG、SFT 或 GRPO 实验；环境、Qwen 模型生成和 HotpotQA 流式样本读取 Smoke Test 已完成；
+- 早期M0/M1阶段只完成环境、Qwen生成和HotpotQA流式样本Smoke；此后已完成M4 Baseline与M5 SFT，当前状态以上方摘要为准；
 - 本轮执行了仓库结构、Git 差异、服务器环境和三端同步检查；
 - 八份文档覆盖检查已通过修订：项目定义、主线决策和当前状态一致，执行门槛与验收信息已补入 `PROJECT.md`；
 - 已验证四份早期设计文档删除后均不存在，仓库根目录其他文件仍存在；
@@ -495,10 +517,26 @@ M2 Retriever与M4四个Baseline的干净重跑、严格审计均已完成，当�
 - Query Prompt v3的真实复测同样在物理GPU 0完成：生成合法第二Query `Johnny Galecki roles`，第二次Top-5与第一次重复4篇，合并后6篇唯一文档；最终答案`Johnny Galecki`，Answer EM/F1和Document Recall/Evidence Coverage均为1，Search Calls=2，分阶段Context/Query Input/Query Generated/Answer Input/Answer Generated为661/947/13/882/4，总Token=1,846。预测JSONL为9,841字节，SHA256=`1092e7f23fc0a9bcc28ac0b3547e6aaf2ca0fe3d97c868f9225a6961cc0ea75e`，严格回读一致且递归字段检查无Gold/Supporting Facts键。该结果来自dirty工作区单样本开发Smoke Test，不是正式指标。
 - 缓存核对显示用户级 Datasets 目录原有约 4.3 GiB 其他 JSON 缓存；本次 HotpotQA Hub 缓存仅约 36 KiB 元数据，未下载约 342.60 MiB 的完整 Distractor Parquet；
 - `AGENTS.md`、`PROJECT.md`、`PROGRESS.md` 和 `README.md` 的学习型协作原则已完成一致性检查；
-- 当前已有经过人工样例验证的Answer/Evidence指标，以及干净快照上的200条Retriever、Direct、Fixed RAG、Fixed 2-Step和ReAct Debug诊断；尚无官方Test、SFT或GRPO正式结果，因此没有可用于简历的最终指标；
-- 当前不存在任何 SFT/GRPO Checkpoint。
+- 当前已有指标单测、200题Debug Retriever/Baseline诊断、正式SFT监督Loss/重载结果及500题Internal Validation自由生成SFT/ReAct对照；尚无GRPO或官方Test结果，不把当前阶段结果作为最终简历性能数字；
+- 当前已保存并验收正式SFT LoRA Adapter（`outputs/training/sft_lora_train_v1/adapter/`），作为B4与M6起点；此前工程过拟合Adapter也保留。尚无GRPO Checkpoint或项目最终模型。
 
 ## 10. 重要文件与运行命令
+
+M5自由生成入口与交接：`src/budgetrag/agents/qwen.py`、`scripts/evaluate_sft_agent.py`、`configs/evaluation/sft_validation_v1.json`、`tests/test_evaluate_sft_agent.py`、`reports/sft/m5_sft_acceptance_v1.md`。完整评价目录`outputs/evaluation/m5_validation_v1/`已在本地与服务器保存；复现命令和非覆盖约束见阶段报告。不要重复已完成训练、finalize、500题评价或merge命令。
+
+本轮正式SFT关键文件：`configs/training/sft_lora_train_v1.json`、`scripts/run_sft_lora_train.py`、两份`data/manifests/sft_heuristic_gold_v1_{train_first3000,validation_first500}_top3_4k.json`。服务器正式产物在`outputs/training/sft_lora_train_v1/`；本地同目录仅取回`summary.json`、`trainer/trainer_state.json`和`validation_reload_losses.jsonl`，Adapter本体仍在服务器。
+
+正式训练的已完成运行记录（输出已存在，不要直接重跑；后续新实验必须新配置/目录并重新选卡）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1,3 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src torchrun --standalone --nproc-per-node=3 scripts/run_sft_lora_train.py --source-git-commit 1481fcd7f5610afe1d7d991bbc3dfdc0f7357aca
+```
+
+恢复归档的已完成运行记录（staging已归档，当前不能再次运行）：
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1,3 BUDGETRAG_TRAINING_GPUS=0,1,3 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src torchrun --standalone --nproc-per-node=3 scripts/run_sft_lora_train.py --source-git-commit 1481fcd7f5610afe1d7d991bbc3dfdc0f7357aca --finalize-staging
+```
 
 重要文件：
 
@@ -913,7 +951,7 @@ CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=src pyt
 PYTHONPATH=src python scripts/build_debug_corpus.py
 ```
 
-SFT训练和GRPO命令尚未创建，不能提前填写伪命令；上面的SFT预检/生成命令只做数据构造，不会训练或产生Checkpoint。Fixed RAG与Direct批量命令都只用于开发诊断，Agent命令仍是单样本工程Smoke Test。
+正式SFT训练命令已见本节开头，GRPO命令尚未创建；SFT预检/数据生成命令只构造数据，不训练或产生Checkpoint。Fixed RAG与Direct的现有Debug批量命令只用于开发诊断，不能充当正式held-out评估。
 
 ## 11. 需要后续确认的问题
 

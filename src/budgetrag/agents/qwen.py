@@ -2,6 +2,8 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import json
+from pathlib import Path
 
 import torch
 from transformers import (
@@ -87,6 +89,7 @@ class QwenGenerator:
         device: str = "cuda:0",
         dtype: torch.dtype = torch.bfloat16,
         local_files_only: bool = True,
+        adapter_path: str | Path | None = None,
     ) -> "QwenGenerator":
         """从固定revision加载Tokenizer和单设备Causal LM。
 
@@ -102,6 +105,20 @@ class QwenGenerator:
         if device.startswith("cuda") and not torch.cuda.is_available():
             raise RuntimeError("CUDA is required for a CUDA Qwen device.")
 
+        # Adapter不是完整模型：先检查它属于哪个基础模型，再加载基础权重。
+        # 错路径必须立即失败，不能悄悄退回未微调模型并标记成SFT结果。
+        if adapter_path is not None:
+            adapter_path = Path(adapter_path).resolve()
+            adapter_config = json.loads(
+                (adapter_path / "adapter_config.json").read_text(encoding="utf-8")
+            )
+            if adapter_config.get("base_model_name_or_path") != model_id:
+                raise ValueError("Adapter base model does not match model_id.")
+            if adapter_config.get("revision") not in (None, model_revision):
+                raise ValueError("Adapter revision does not match model_revision.")
+            if not (adapter_path / "adapter_model.safetensors").is_file():
+                raise FileNotFoundError("Adapter safetensors weights are missing.")
+
         tokenizer = AutoTokenizer.from_pretrained(
             model_id,
             revision=model_revision,
@@ -114,6 +131,14 @@ class QwenGenerator:
             dtype=dtype,
             device_map={"": device},
         )
+        if adapter_path is not None:
+            from peft import PeftModel
+
+            # 保持基础权重BF16、LoRA FP32；不merge，不修改已保存的Adapter。
+            model = PeftModel.from_pretrained(
+                model, str(adapter_path), is_trainable=False,
+                local_files_only=True, autocast_adapter_dtype=True,
+            )
         return cls(
             tokenizer,
             model,
@@ -156,7 +181,12 @@ class QwenGenerator:
             raise ValueError("QwenGenerator currently requires one input sequence.")
         input_token_count = input_ids.shape[-1]
 
-        with torch.inference_mode():
+        # 与训练时的混合精度一致；同一开关也用于无Adapter对照，避免精度混杂。
+        with torch.inference_mode(), torch.autocast(
+            device_type=self.device.type,
+            dtype=torch.bfloat16,
+            enabled=self.device.type == "cuda",
+        ):
             output_ids = self.model.generate(
                 **model_inputs,
                 max_new_tokens=max_new_tokens,

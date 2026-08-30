@@ -1,4 +1,7 @@
 import unittest
+import json
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import torch
@@ -73,6 +76,29 @@ class FakeModel:
 
 
 class QwenGeneratorTest(unittest.TestCase):
+    def test_adapter_load_is_frozen_and_wrong_base_fails_before_model_load(self):
+        """确认真加载Adapter且不训练；错基础模型时禁止静默降级。"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            config = path / "adapter_config.json"
+            config.write_text(json.dumps({"base_model_name_or_path": DEFAULT_MODEL_ID}), encoding="utf-8")
+            (path / "adapter_model.safetensors").write_bytes(b"fake")
+            base, adapted = FakeModel(), FakeModel()
+            with (
+                patch("budgetrag.agents.qwen.AutoTokenizer.from_pretrained", return_value=FakeTokenizer()),
+                patch("budgetrag.agents.qwen.AutoModelForCausalLM.from_pretrained", return_value=base) as loader,
+                patch("peft.PeftModel.from_pretrained", return_value=adapted) as attach,
+            ):
+                generator = QwenGenerator.from_pretrained(device="cpu", adapter_path=path)
+                self.assertIs(generator.model, adapted)
+                attach.assert_called_once_with(base, str(path.resolve()), is_trainable=False,
+                                               local_files_only=True, autocast_adapter_dtype=True)
+                loader.reset_mock()
+                config.write_text(json.dumps({"base_model_name_or_path": "wrong"}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "base model"):
+                    QwenGenerator.from_pretrained(device="cpu", adapter_path=path)
+                loader.assert_not_called()
+
     def setUp(self) -> None:
         self.tokenizer = FakeTokenizer()
         self.model = FakeModel()
